@@ -1,0 +1,38 @@
+# Secrets and keys
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.age
+!**/testdata/**/*.age
+recovery-kit*
+
+# Build output
+/bin/
+/dist/
+/qcoffer
+web/.next/
+web/out/
+node_modules/
+*.wasm
+
+# Go
+*.test
+*.out
+coverage.*
+
+# Vault data, exports, backups, logs (never committed)
+/data/
+/exports/
+/backups/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+
+# OS and editor
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,83 @@
+# 04 App and setup spec
+
+> Part of q-coffer, licensed under Apache-2.0.
+
+q-coffer should be the easiest secret manager to start using. If a step can be removed, remove it. If a choice has a safe default, make it and let people change it later.
+
+## Install
+
+One self-contained binary, `qcoffer`, for macOS, Linux and Windows. The web app is built into it. No database server, no runtime, no configuration file needed.
+
+- macOS and Linux: Homebrew, or a one-line install script that checks the release signature.
+- Docker: one image, one volume.
+- Windows: a signed zip.
+
+## First run: three steps
+
+Running `qcoffer` with no arguments starts the vault on `127.0.0.1` and opens the setup page in the browser.
+
+1. **Create your vault.** One button. The owner identity, the recovery identity and the split break-glass identity are created on this device.
+2. **Add your phone.** A QR code appears. Scan it with the phone camera and approve. This registers the passkey that approves break glass, new devices and "ask every time" uses. (A passkey on the laptop itself is registered at the same time, where supported, to unlock day to day.)
+3. **Save your recovery kit.** A one-page kit with the recovery key as text and as a QR code, to print or save offline. The owner confirms by scanning it back or typing four characters from it.
+
+Then the app opens on the empty Secrets page, with **Add a secret** and **Connect an agent** buttons.
+
+## Screens
+
+| Screen | What it shows |
+| --- | --- |
+| **Secrets** | Name, allowed hosts, which agents can use it, last used. Add, edit, rotate, delete. Paste a `.env` file to import many at once. |
+| **Agents** | Each paired agent: name, client, grants and their expiry, last activity. Approve pairing and access requests. Revoke. **Connect an agent** button. |
+| **Break glass** | The emergency items, as in the [break-glass spec](03-break-glass-spec.md). |
+| **Activity** | The audit log in plain language ("Claude Code used GITHUB_TOKEN for api.github.com, 10:42"), with filters and a **Verify** button that checks the signed chain. |
+| **Settings** | Devices and passkeys, alerts, server mode, backups, the recovery kit, the version. |
+
+Every screen works with a keyboard, fits a phone screen, and has a dark theme.
+
+## Words used in the app
+
+Plain language, no cryptography jargon on the main screens: "secret", "agent", "access", "expires", "break glass", "recovery kit". Details such as "ML-KEM-768 + X25519" appear under a **Security details** link on each item and in Settings.
+
+## The CLI
+
+The same binary, for people who prefer the terminal:
+
+```
+qcoffer                      # start the vault and open the app
+qcoffer add NAME             # add a secret (value read from stdin, never from an argument)
+qcoffer ls                   # list names
+qcoffer run --secret NAME -- command ...
+qcoffer http --secret NAME https://api.example.com/...
+qcoffer mcp                  # the MCP server for agents
+qcoffer import .env          # import from a .env file
+qcoffer export DIR           # encrypted backup as age files
+qcoffer audit verify         # check the audit chain
+qcoffer lock                 # refuse all agent requests until unlocked
+```
+
+Secret values are never accepted as command-line arguments, because they would end up in shell history.
+
+## Personal mode and server mode
+
+- **Personal mode (default):** the vault and its agents are on one machine. It listens on `127.0.0.1` only.
+- **Server mode:** for agents on other machines, or a small team. One switch in Settings, which asks for a domain name and gets a certificate automatically, or uses a certificate the owner provides. TLS accepts only hybrid post-quantum key exchange. The setup page warns that clients older than the versions listed in the docs will be refused.
+
+The server stores the same thing in both modes: ciphertext only.
+
+## Adding another device
+
+Settings → **Add a device** shows a QR code. Scanning it from the new device starts a pairing that the owner approves with a passkey. The owner identity is sent to the new device encrypted to a one-time key that device created.
+
+## Import and export
+
+- **Import:** `.env` files and simple JSON. Each value is encrypted on the device before upload. Format hints suggest allowed hosts.
+- **Export:** a folder of age files plus a readable index, all encrypted. The export README explains how to decrypt with the standard `age` tool and the recovery kit, without q-coffer.
+- **Backups:** an optional daily encrypted backup to a folder the owner chooses.
+
+## Alerts
+
+Optional. Email through the owner's SMTP server, and webhooks (Slack, Discord, ntfy, or anything that accepts JSON). Alerts never include secret values or names of break-glass items, only "A break-glass item was opened. Reason: ...".
+
+## Updates
+
+Releases are signed. The app checks for a new version only if the owner turns that on, and never sends anything else.

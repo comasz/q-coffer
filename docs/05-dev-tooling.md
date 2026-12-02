@@ -1,0 +1,30 @@
+# 05 Dev tooling
+
+> Part of q-coffer, licensed under Apache-2.0.
+
+One task runner holds every command a developer needs.
+
+## Task runner
+
+Use [Task](https://taskfile.dev) (go-task) with a single `Taskfile.yml` at the repo root. Every public task has a one-line `desc`, so `task --list` documents it.
+
+| Task | What it does | Notes |
+| --- | --- | --- |
+| `setup` | Download Go modules and web app dependencies | |
+| `build` | Build the web app, embed it, build `bin/qcoffer` | |
+| `test` | All unit tests with the race detector | Fake secrets only; no network except `httptest` servers |
+| `test-interop` | Decrypt q-coffer exports with the standard `age` tool | Skips cleanly when `age` is not installed |
+| `fuzz` | Run the fuzz tests for a short, fixed time | |
+| `lint` | `go vet`, golangci-lint, `check-crypto` | |
+| `format` | Format Go and TypeScript | |
+| `check-secrets` | gitleaks over history, staged and unstaged changes, then the project's own patterns | Never prints a value |
+| `check-licences` | Fail on any dependency licence not compatible with Apache-2.0 | |
+| `check-data` | Fail if a vault database, export, backup, key file or `.env` is tracked by git | |
+| `check-crypto` | Fail if any package outside `internal/crypto` imports a cryptographic package, or any banned algorithm is imported anywhere | Core security invariant |
+| `dev` | Run the vault locally with a throwaway data directory and fake secrets | |
+
+**Tasks that must never exist:** anything that prints a secret, a private key or the `.env` file; anything that turns off TLS or post-quantum key exchange; anything that talks to a real secret service or a real account.
+
+## Continuous integration
+
+Run on every pull request and push to main: `test`, `lint`, `check-secrets`, `check-licences`, `check-data` and `check-crypto`. A separate Secret scan workflow runs gitleaks over the full history. In the GitHub repository settings, turn on secret scanning with push protection and Dependabot alerts.

@@ -1,0 +1,44 @@
+# Security model
+
+**These rules override every other document and every code path when they conflict.**
+
+q-coffer keeps secrets for one person or a small team and lets their AI agents use them. This document says what it protects against, what it does not, and the rules no change may break.
+
+## What q-coffer protects against
+
+| Threat | Protection |
+| --- | --- |
+| Someone steals or breaks into the vault server or its database | The server only ever holds ciphertext, public keys and signed records. Secret values, names and notes are encrypted on the owner's device before upload. |
+| Traffic recorded today and decrypted by a future quantum computer | Every public-key encryption is hybrid ML-KEM-768 + X25519. Every connection uses hybrid post-quantum TLS only. Stored data uses 256-bit symmetric keys. |
+| A prompt injection tells an agent to leak a key | Agents use secrets without seeing them. Values are put into requests only towards the hosts allowed for that secret, and scrubbed from any output the agent reads. |
+| An agent's config file is pushed to a public repo | Agent configs contain no secret. Each agent proves who it is with its own private key, kept in the operating system's keychain. There are no bearer API keys to leak. |
+| A laptop with an unlocked session is stolen | Break-glass passwords still need a fresh phone approval. The owner can lock the vault and revoke every agent from any other device. |
+| Someone tampers with the history of who accessed what | The audit log is append-only, hash-chained and signed with ML-DSA. `qcoffer audit verify` detects any change. |
+
+## What q-coffer does not protect against
+
+Be honest about these in docs, UI text and issues:
+
+- **A fully compromised agent machine** can use whatever that agent was granted, until the grant expires or is revoked. Grants are narrow and short-lived for this reason. After revoking a grant, rotate the secret.
+- **A compromised owner device while unlocked** can read everything the owner can read, except break-glass items, which also need the phone.
+- **Losing both the passkey and the recovery kit** means the data is gone. There is no back door, by design.
+- **Passkey signatures are classical today.** Approval happens in real time, so a future quantum computer cannot go back and fake a past approval. q-coffer will move to post-quantum passkeys when phones support them.
+- **No independent audit yet.** Until there is one, q-coffer is not for production secrets.
+
+## Rules that are never broken
+
+1. **Zero knowledge.** The server never receives a plaintext secret value, name, note, or any private key. Encryption and decryption happen only on owner devices and on the agent's own machine.
+2. **Post-quantum only.** Every public-key encryption uses hybrid ML-KEM-768 + X25519. There is no classical-only recipient, key exchange or fallback. TLS listeners accept only the `X25519MLKEM768` group. Signatures use ML-DSA-65.
+3. **No home-made cryptography.** Only the Go standard library, age, and the vetted libraries listed in the crypto spec. All cryptographic code lives in `internal/crypto`, enforced by `task check-crypto`. No new primitives, modes or constructions.
+4. **Agents never see values by default.** A secret is only ever revealed to an agent if the owner turned on "reveal" for that secret, for that agent.
+5. **Agents never touch break glass.** No setting, grant, tool or API lets an agent open, list or request a break-glass item.
+6. **Only the owner grants.** No code path, agent or MCP tool can create, widen or extend a grant. Agents can only ask, and the owner approves.
+7. **Break glass always asks.** Every break-glass reveal needs a fresh, user-verified passkey approval, or the TOTP fallback if the owner enabled it. Never "remember this device".
+8. **Everything is audited.** Every pairing, grant, use, reveal, revoke and break-glass event writes one signed audit entry. The log is append-only.
+9. **Secrets never leak sideways.** No secret appears in logs, errors, crash output, URLs or the audit log. q-coffer has no telemetry and no analytics.
+10. **Local by default.** The vault listens on `127.0.0.1` unless the owner turns on server mode.
+11. **No real secrets in the project.** Tests and examples use obviously fake values only.
+
+## Reporting a problem
+
+Any way to break one of these rules is a security vulnerability. Report it privately through [SECURITY.md](SECURITY.md), not a public issue.
