@@ -1,0 +1,2 @@
+# Dependencies and their licences (Apache-2.0 compatible only). One "module SPDX-id" per line.
+github.com/pelletier/go-toml/v2 MIT

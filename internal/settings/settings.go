@@ -1,0 +1,254 @@
+// Package settings holds every timeout, expiry, limit and default, with documented values.
+package settings
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+)
+
+// Server modes. Personal mode listens on the loopback interface only.
+const (
+	ModePersonal = "personal"
+	ModeServer   = "server"
+)
+
+// Duration is a time.Duration written in a settings file as a string such as "8h" or "10m".
+type Duration time.Duration
+
+// D returns the value as a time.Duration.
+func (d Duration) D() time.Duration { return time.Duration(d) }
+
+// MarshalText implements encoding.TextMarshaler.
+func (d Duration) MarshalText() ([]byte, error) {
+	return []byte(time.Duration(d).String()), nil
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (d *Duration) UnmarshalText(b []byte) error {
+	v, err := time.ParseDuration(string(b))
+	if err != nil {
+		return fmt.Errorf("%q is not a duration such as \"10m\" or \"8h\"", string(b))
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// Settings is the full set of tunable values.
+type Settings struct {
+	Server     Server     `toml:"server"`
+	Grants     Grants     `toml:"grants"`
+	Pairing    Pairing    `toml:"pairing"`
+	Requests   Requests   `toml:"requests"`
+	Limits     Limits     `toml:"limits"`
+	BreakGlass BreakGlass `toml:"break_glass"`
+	Hints      []Hint     `toml:"format_hints"`
+}
+
+// Server controls where the vault listens.
+type Server struct {
+	// Mode is "personal" (loopback only) or "server" (the owner turned on server mode).
+	Mode string `toml:"mode"`
+	// Listen is the host:port the vault listens on.
+	Listen string `toml:"listen"`
+}
+
+// Grants controls the default and the longest lifetime of an agent grant.
+type Grants struct {
+	DefaultExpiry Duration `toml:"default_expiry"`
+	// MaxExpiry is the longest grant the app offers. Zero is not allowed here;
+	// "no expiry" is a per-grant choice the owner makes with a warning.
+	MaxExpiry Duration `toml:"max_expiry"`
+}
+
+// Pairing controls agent pairing requests.
+type Pairing struct {
+	Expiry     Duration `toml:"expiry"`
+	CodeDigits int      `toml:"code_digits"`
+}
+
+// Requests controls signed request checks.
+type Requests struct {
+	// MaxClockSkew is how far a request timestamp may differ from the server clock.
+	MaxClockSkew Duration `toml:"max_clock_skew"`
+	// NonceTTL is how long a used nonce is remembered. It must outlast MaxClockSkew.
+	NonceTTL Duration `toml:"nonce_ttl"`
+}
+
+// Limits bounds sizes of what the vault accepts.
+type Limits struct {
+	MaxSecretBytes   int `toml:"max_secret_bytes"`
+	MaxMetadataBytes int `toml:"max_metadata_bytes"`
+	MaxRequestBytes  int `toml:"max_request_bytes"`
+	MaxRecipients    int `toml:"max_recipients"`
+}
+
+// BreakGlass holds the defaults for break-glass items.
+type BreakGlass struct {
+	ShowFor       Duration `toml:"show_for"`
+	WaitingPeriod Duration `toml:"waiting_period"`
+	DrillInterval Duration `toml:"drill_interval"`
+	MaxFailures   int      `toml:"max_failed_attempts"`
+	LockoutFor    Duration `toml:"lockout_for"`
+}
+
+// Hint maps a secret's prefix to a suggested allowed host. Hints are suggestions only.
+type Hint struct {
+	Prefix string `toml:"prefix"`
+	Host   string `toml:"host"`
+}
+
+// Default returns the documented defaults.
+func Default() Settings {
+	return Settings{
+		Server:   Server{Mode: ModePersonal, Listen: "127.0.0.1:8443"},
+		Grants:   Grants{DefaultExpiry: Duration(8 * time.Hour), MaxExpiry: Duration(30 * 24 * time.Hour)},
+		Pairing:  Pairing{Expiry: Duration(10 * time.Minute), CodeDigits: 6},
+		Requests: Requests{MaxClockSkew: Duration(time.Minute), NonceTTL: Duration(5 * time.Minute)},
+		Limits: Limits{
+			MaxSecretBytes:   64 * 1024,
+			MaxMetadataBytes: 16 * 1024,
+			MaxRequestBytes:  1 << 20,
+			MaxRecipients:    32,
+		},
+		BreakGlass: BreakGlass{
+			ShowFor:       Duration(time.Minute),
+			WaitingPeriod: 0,
+			DrillInterval: Duration(90 * 24 * time.Hour),
+			MaxFailures:   5,
+			LockoutFor:    Duration(time.Hour),
+		},
+		Hints: []Hint{
+			{Prefix: "github_pat_", Host: "api.github.com"},
+			{Prefix: "ghp_", Host: "api.github.com"},
+			{Prefix: "sk-ant-", Host: "api.anthropic.com"},
+			{Prefix: "sk-", Host: "api.openai.com"},
+			{Prefix: "xoxb-", Host: "slack.com"},
+		},
+	}
+}
+
+// Parse reads settings from TOML. Missing keys keep their defaults; unknown keys
+// and invalid values are refused with a message written for the owner.
+func Parse(data []byte) (Settings, error) {
+	s := Default()
+	dec := toml.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil {
+		var strict *toml.StrictMissingError
+		if errors.As(err, &strict) {
+			return Settings{}, fmt.Errorf("settings file has a setting q-coffer does not know:\n%s", strict.String())
+		}
+		var de *toml.DecodeError
+		if errors.As(err, &de) {
+			row, col := de.Position()
+			return Settings{}, fmt.Errorf("settings file line %d, column %d: %s", row, col, de.Error())
+		}
+		return Settings{}, fmt.Errorf("settings file could not be read: %w", err)
+	}
+	if err := s.Validate(); err != nil {
+		return Settings{}, err
+	}
+	return s, nil
+}
+
+// Load reads settings from a file. A missing file yields the defaults.
+func Load(path string) (Settings, error) {
+	data, err := os.ReadFile(path) //nolint:gosec // path is chosen by the owner
+	if errors.Is(err, os.ErrNotExist) {
+		return Default(), nil
+	}
+	if err != nil {
+		return Settings{}, fmt.Errorf("settings file could not be read: %w", err)
+	}
+	return Parse(data)
+}
+
+// Marshal renders settings as TOML.
+func (s Settings) Marshal() ([]byte, error) { return toml.Marshal(s) }
+
+// Validate checks every value and reports the first problem in plain language.
+func (s Settings) Validate() error {
+	switch s.Server.Mode {
+	case ModePersonal, ModeServer:
+	default:
+		return fmt.Errorf("server.mode must be %q or %q", ModePersonal, ModeServer)
+	}
+	host, port, err := net.SplitHostPort(s.Server.Listen)
+	if err != nil || port == "" {
+		return errors.New("server.listen must look like 127.0.0.1:8443")
+	}
+	if s.Server.Mode == ModePersonal && !isLoopback(host) {
+		return errors.New("server.listen must be a loopback address (such as 127.0.0.1) unless server.mode is \"server\"")
+	}
+	if s.Grants.DefaultExpiry <= 0 {
+		return errors.New("grants.default_expiry must be longer than zero")
+	}
+	if s.Grants.MaxExpiry < s.Grants.DefaultExpiry {
+		return errors.New("grants.max_expiry must not be shorter than grants.default_expiry")
+	}
+	if s.Pairing.Expiry <= 0 {
+		return errors.New("pairing.expiry must be longer than zero")
+	}
+	if s.Pairing.CodeDigits < 6 || s.Pairing.CodeDigits > 12 {
+		return errors.New("pairing.code_digits must be between 6 and 12")
+	}
+	if s.Requests.MaxClockSkew <= 0 {
+		return errors.New("requests.max_clock_skew must be longer than zero")
+	}
+	if s.Requests.NonceTTL < s.Requests.MaxClockSkew*2 {
+		return errors.New("requests.nonce_ttl must be at least twice requests.max_clock_skew, or a request could be replayed")
+	}
+	for name, v := range map[string]int{
+		"limits.max_secret_bytes":         s.Limits.MaxSecretBytes,
+		"limits.max_metadata_bytes":       s.Limits.MaxMetadataBytes,
+		"limits.max_request_bytes":        s.Limits.MaxRequestBytes,
+		"limits.max_recipients":           s.Limits.MaxRecipients,
+		"break_glass.max_failed_attempts": s.BreakGlass.MaxFailures,
+	} {
+		if v <= 0 {
+			return fmt.Errorf("%s must be greater than zero", name)
+		}
+	}
+	if s.BreakGlass.ShowFor <= 0 || s.BreakGlass.LockoutFor <= 0 || s.BreakGlass.DrillInterval <= 0 {
+		return errors.New("break_glass.show_for, lockout_for and drill_interval must be longer than zero")
+	}
+	if s.BreakGlass.WaitingPeriod < 0 {
+		return errors.New("break_glass.waiting_period must not be negative")
+	}
+	for i, h := range s.Hints {
+		if h.Prefix == "" || h.Host == "" {
+			return fmt.Errorf("format_hints entry %d needs both a prefix and a host", i+1)
+		}
+		if strings.ContainsAny(h.Host, "/: ") {
+			return fmt.Errorf("format_hints entry %d: host must be a bare host name such as api.example.com", i+1)
+		}
+	}
+	return nil
+}
+
+// HintFor suggests an allowed host for a secret value's format. The longest
+// matching prefix wins. The value is only inspected, never stored or logged.
+func (s Settings) HintFor(value string) (host string, ok bool) {
+	best := -1
+	for _, h := range s.Hints {
+		if strings.HasPrefix(value, h.Prefix) && len(h.Prefix) > best {
+			best, host, ok = len(h.Prefix), h.Host, true
+		}
+	}
+	return host, ok
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

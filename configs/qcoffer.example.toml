@@ -1,0 +1,60 @@
+# q-coffer settings. Every value shown here is the default; delete any line to keep it.
+# Unknown keys are refused so a typo never silently changes behaviour.
+
+[server]
+# "personal" listens on a loopback address only. "server" is for agents on other machines.
+mode = 'personal'
+listen = '127.0.0.1:8443'
+
+[grants]
+# Lifetime of a new agent grant, and the longest one the app offers.
+default_expiry = '8h0m0s'
+max_expiry = '720h0m0s'
+
+[pairing]
+# A pairing code expires after this long and is never reused.
+expiry = '10m0s'
+code_digits = 6
+
+[requests]
+# Signed requests older (or newer) than this are refused; used nonces are remembered
+# for nonce_ttl, which must be at least twice max_clock_skew.
+max_clock_skew = '1m0s'
+nonce_ttl = '5m0s'
+
+[limits]
+max_secret_bytes = 65536
+max_metadata_bytes = 16384
+max_request_bytes = 1048576
+max_recipients = 32
+
+[break_glass]
+# How long a revealed break-glass value stays on screen.
+show_for = '1m0s'
+# Default waiting period before a reveal (0s means none).
+waiting_period = '0s'
+# How often the app reminds you to run a break-glass drill (90 days).
+drill_interval = '2160h0m0s'
+max_failed_attempts = 5
+lockout_for = '1h0m0s'
+
+# Suggestions shown when a secret is added. The longest matching prefix wins.
+[[format_hints]]
+prefix = 'github_pat_'
+host = 'api.github.com'
+
+[[format_hints]]
+prefix = 'ghp_'
+host = 'api.github.com'
+
+[[format_hints]]
+prefix = 'sk-ant-'
+host = 'api.anthropic.com'
+
+[[format_hints]]
+prefix = 'sk-'
+host = 'api.openai.com'
+
+[[format_hints]]
+prefix = 'xoxb-'
+host = 'slack.com'
