@@ -1,0 +1,78 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - depguard
+    - errorlint
+    - gosec
+    - misspell
+    - unconvert
+  settings:
+    depguard:
+      rules:
+        # Cryptography lives in internal/crypto. TLS setup is the one exception.
+        no-crypto-outside-crypto:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/internal/crypto/**"
+            - "!**/internal/server/**"
+            - "!**/tools/checkcrypto/**"
+          deny:
+            - pkg: crypto
+              desc: cryptography belongs in internal/crypto
+            - pkg: golang.org/x/crypto
+              desc: cryptography belongs in internal/crypto
+            - pkg: filippo.io/age
+              desc: cryptography belongs in internal/crypto
+        server-tls-only:
+          list-mode: lax
+          files:
+            - "**/internal/server/**"
+          deny:
+            - pkg: crypto/rand
+              desc: cryptography belongs in internal/crypto
+            - pkg: crypto/sha512
+              desc: cryptography belongs in internal/crypto
+            - pkg: filippo.io/age
+              desc: cryptography belongs in internal/crypto
+        banned-algorithms:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/tools/checkcrypto/**"
+          deny:
+            - pkg: crypto/md5
+              desc: broken
+            - pkg: crypto/sha1
+              desc: broken
+            - pkg: crypto/des
+              desc: broken
+            - pkg: crypto/rc4
+              desc: broken
+            - pkg: crypto/rsa
+              desc: not post-quantum safe
+            - pkg: crypto/dsa
+              desc: not post-quantum safe
+            - pkg: crypto/elliptic
+              desc: classical curves are not allowed
+            - pkg: crypto/ecdsa
+              desc: not post-quantum safe
+        no-math-rand:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!$test"
+          deny:
+            - pkg: math/rand
+              desc: use crypto/rand inside internal/crypto
+            - pkg: math/rand/v2
+              desc: use crypto/rand inside internal/crypto
+
+formatters:
+  enable:
+    - gofmt
