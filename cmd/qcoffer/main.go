@@ -24,20 +24,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "version", "--version":
-		fmt.Fprintf(stdout, "qcoffer %s\n", version)
+		_, _ = fmt.Fprintf(stdout, "qcoffer %s\n", version)
 		return 0
 	case "help", "--help", "-h":
 		usage(stdout)
 		return 0
 	default:
-		fmt.Fprintf(stderr, "qcoffer: unknown command %q\n\n", args[0])
+		_, _ = fmt.Fprintf(stderr, "qcoffer: unknown command %q\n\n", args[0])
 		usage(stderr)
 		return 2
 	}
 }
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `q-coffer: quantum-safe secret storage for people and their AI agents
+	_, _ = fmt.Fprint(w, `q-coffer: quantum-safe secret storage for people and their AI agents
 
 Usage:
   qcoffer <command>
