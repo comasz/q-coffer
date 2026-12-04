@@ -103,7 +103,7 @@ func TestLoadBadFileNamesTheProblem(t *testing.T) {
 
 func TestHintFor(t *testing.T) {
 	d := Default()
-	for value, want := range map[string]string{
+	for value, want := range map[string]string{ //nolint:gosec // fake prefixed test values, not credentials
 		"ghp_test-value-not-a-real-secret":    "api.github.com",
 		"sk-ant-test-value-not-a-real-secret": "api.anthropic.com",
 		"sk-test-value-not-a-real-secret":     "api.openai.com",

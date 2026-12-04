@@ -110,7 +110,7 @@ func checkFile(rel string, src []byte) ([]string, error) {
 
 func run(root string) ([]string, error) {
 	var problems []string
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error { //nolint:gosec // root is a developer-supplied repository path
 		if err != nil {
 			return err
 		}
@@ -128,7 +128,7 @@ func run(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
-		data, err := os.ReadFile(p)
+		data, err := os.ReadFile(p) //nolint:gosec // p comes from walking the repository
 		if err != nil {
 			return err
 		}

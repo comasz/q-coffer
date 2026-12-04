@@ -1,0 +1,65 @@
+version: "3"
+
+tasks:
+  setup:
+    desc: Download Go modules and web app dependencies
+    cmds:
+      - go mod download
+      - '[ ! -f web/package.json ] || (cd web && npm ci)'
+
+  build:
+    desc: Build bin/qcoffer
+    cmds:
+      - '[ ! -f web/package.json ] || (cd web && npm run build)'
+      - go build -o bin/qcoffer ./cmd/qcoffer
+
+  test:
+    desc: Run all unit tests with the race detector
+    cmds:
+      - go test -race ./...
+
+  test-interop:
+    desc: Decrypt q-coffer exports with the standard age tool (skips if age is missing)
+    cmds:
+      - go test -race -run Interop ./...
+
+  fuzz:
+    desc: Run the fuzz tests for a short, fixed time
+    cmds:
+      - scripts/fuzz.sh
+
+  lint:
+    desc: Run go vet, golangci-lint and check-crypto
+    cmds:
+      - go vet ./...
+      - golangci-lint run ./...
+      - task: check-crypto
+
+  format:
+    desc: Format Go and TypeScript
+    cmds:
+      - gofmt -w cmd internal tools
+      - '[ ! -f web/package.json ] || (cd web && npx --no-install prettier --write . )'
+
+  check-secrets:
+    desc: Scan history, staged and unstaged changes with gitleaks, then the project checks
+    cmds:
+      - gitleaks git --redact --no-banner .
+      - gitleaks git --redact --no-banner --pre-commit .
+      - gitleaks git --redact --no-banner --pre-commit --staged .
+      - task: check-data
+
+  check-licences:
+    desc: Fail on any dependency licence not compatible with Apache-2.0
+    cmds:
+      - scripts/check-licences.sh
+
+  check-data:
+    desc: Fail if a vault database, export, backup, key file or .env is tracked
+    cmds:
+      - scripts/check-data.sh
+
+  check-crypto:
+    desc: Fail if crypto is imported outside internal/crypto or a banned algorithm is used
+    cmds:
+      - go run ./tools/checkcrypto .
