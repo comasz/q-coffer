@@ -1,2 +1,18 @@
 # Dependencies and their licences (Apache-2.0 compatible only). One "module SPDX-id" per line.
+# Every module in the build list must be here, including modules that only a
+# dependency's own tests need.
 github.com/pelletier/go-toml/v2 MIT
+filippo.io/age BSD-3-Clause
+filippo.io/hpke BSD-3-Clause
+filippo.io/edwards25519 BSD-3-Clause
+filippo.io/nistec BSD-3-Clause
+golang.org/x/crypto BSD-3-Clause
+golang.org/x/net BSD-3-Clause
+golang.org/x/sys BSD-3-Clause
+golang.org/x/term BSD-3-Clause
+golang.org/x/text BSD-3-Clause
+golang.org/x/tools BSD-3-Clause
+github.com/rogpeppe/go-internal BSD-3-Clause
+# Test vectors that only age's own tests use. Offered under 0BSD, CC0-1.0 or
+# the Unlicense, at the user's choice; 0BSD is the one taken here.
+c2sp.org/CCTV/age 0BSD

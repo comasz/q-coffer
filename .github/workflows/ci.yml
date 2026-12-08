@@ -18,7 +18,13 @@ jobs:
           go-version: stable
       - name: Install task
         run: go install github.com/go-task/task/v3/cmd/task@v3.54.0
+      - name: Install age
+        run: go install filippo.io/age/cmd/age@v1.3.2 filippo.io/age/cmd/age-keygen@v1.3.2
       - name: Test
+        env:
+          # Fail, instead of skipping, when the age tool is missing, so the
+          # interop tests cannot pass without running.
+          QCOFFER_TEST_REQUIRE_AGE: "1"
         run: task test
 
   lint:

@@ -33,6 +33,19 @@ An identity is a key pair. Private keys never leave the device they were made on
 | **Break glass** | During setup | age hybrid identity, split into shares | Never whole. See below. |
 | **Server** | First start | ML-DSA-65 (signs audit entries) and the TLS key | The server's data directory |
 
+### Key text formats
+
+Public keys (recipients) and private keys (identities) are written in the standard age text formats, so the `age` tool can use them too:
+
+| Key | Text | Length |
+| --- | --- | --- |
+| Recipient (public) | `age1pq1…` | 1959 characters |
+| Identity (private) | `AGE-SECRET-KEY-PQ-1…` | 77 characters |
+
+q-coffer reads only these two forms. It refuses every other kind of key and says why: classic X25519 keys (`age1…`, `AGE-SECRET-KEY-1…`) are not quantum-safe, and SSH, plugin and hardware-token keys are not supported. A key must be in exactly its canonical form, with no spaces, no changed letter case and no extra text. No error message repeats the text that was read, because it may be a private key, and a private key never turns into text by accident: printing, logging or encoding an identity gives a short placeholder or an error.
+
+A recipient whose X25519 half is a point of small order is well-formed, but encrypting to it fails, so the hybrid can never quietly be as weak as ML-KEM alone.
+
 ## What is encrypted to whom
 
 - **A normal secret** is an age file encrypted to: the owner, the recovery identity, and each agent currently granted that secret.
