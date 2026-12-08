@@ -13,6 +13,11 @@ golang.org/x/term BSD-3-Clause
 golang.org/x/text BSD-3-Clause
 golang.org/x/tools BSD-3-Clause
 github.com/rogpeppe/go-internal BSD-3-Clause
-# Test vectors that only age's own tests use. Offered under 0BSD, CC0-1.0 or
-# the Unlicense, at the user's choice; 0BSD is the one taken here.
+# The age project's test vectors, used by age's own tests and by the tests in
+# internal/crypto. Offered under 0BSD, CC0-1.0 or the Unlicense, at the user's
+# choice; 0BSD is the one taken here. Only the package that embeds the vector
+# files is compiled, and only into test binaries.
 c2sp.org/CCTV/age 0BSD
+# Required by the vectors module for the program that generates them. It is in
+# the module graph but is not compiled into anything, not even a test.
+github.com/evanw/esbuild MIT
