@@ -23,6 +23,10 @@ max_clock_skew = '1m0s'
 nonce_ttl = '5m0s'
 
 [limits]
+# Largest secret and largest name, note and settings blob, in bytes, before
+# encryption; the largest request the server reads; and the most recipients one
+# secret is encrypted for (owner, recovery and agents). That last one cannot be
+# more than 1024, which is all one encrypted file can hold.
 max_secret_bytes = 65536
 max_metadata_bytes = 16384
 max_request_bytes = 1048576

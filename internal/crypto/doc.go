@@ -27,4 +27,39 @@
 // A recipient whose X25519 half is a point of small order is well-formed text
 // and can be read, but encrypting to it fails, so the hybrid can never quietly
 // be only as strong as ML-KEM.
+//
+// # Sealing and opening
+//
+// [Seal] encrypts a message to one or more recipients and [Open] decrypts it
+// with the identity of any one of them. What Seal writes is an ordinary age file
+// with one hybrid post-quantum recipient stanza per recipient, so the age tool
+// can open it too. Both take [Limits] on the size of the message and the number
+// of recipients, which the caller fills from the settings.
+//
+// Open returns all of a message or nothing. It checks the whole file, to the
+// last byte, before it returns any plaintext, so data that was cut short, added
+// to, rearranged or changed, which is what a server that stores it could do,
+// gives an error and no data. It also refuses any file that is meant for a key
+// that is not a hybrid post-quantum key as well, even where the age
+// specification says a reader should ignore that. Its errors are constants that
+// say what went wrong in plain language; the age library's own errors are never
+// passed on, because they quote the start of what they were given, which may be a
+// secret that was passed in the wrong place.
+//
+// Seal and Open protect a message from being read and from being changed by
+// anyone who does not hold a recipient's key. They do not say who sealed a
+// message: a recipient is a public key, so anyone who knows it can seal a
+// message that its owner will open without complaint. They do not bind a message
+// to a place either, so a stored file can be handed back in place of another one
+// sealed for the same recipients, or in place of a newer version of itself.
+// Whatever stores sealed data has to cover it with something that does, which is
+// what signed records are for. A sealed file also shows how long its message is
+// and how many recipients it has, and it does not hide the age header's format
+// version. Sealing again without a recipient closes the new file to them but
+// does not take back an old file they may have kept.
+//
+// The copies of a message that the age library makes while it works cannot be
+// erased from Go, so wiping is a best effort: [Open] erases what it decrypted
+// into its result when it fails, and the caller should erase the result when it
+// is done with it.
 package crypto
