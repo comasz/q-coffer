@@ -3,9 +3,24 @@ Copyright 2026 The q-coffer Authors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-This product includes no third-party code at this time. When third-party
-code, styles or assets are added under a compatible licence, list each one
-here with its name, licence and copyright notice.
+This product includes the following third-party software, each under its own
+licence. The full licence text of each is in that project's source repository.
+
+- age (filippo.io/age), BSD-3-Clause
+  Copyright 2019 The age Authors
+  Copyright 2019 Google LLC
+  Copyright 2022 Filippo Valsorda
+- HPKE for Go (filippo.io/hpke), BSD-3-Clause
+  Copyright 2009 The Go Authors
+- Go supplementary cryptography libraries (golang.org/x/crypto), BSD-3-Clause
+  Copyright 2009 The Go Authors
+- Go supplementary system libraries (golang.org/x/sys), BSD-3-Clause
+  Copyright 2009 The Go Authors
+- go-toml (github.com/pelletier/go-toml/v2), MIT
+  Copyright (c) 2021 - 2023 Thomas Pelletier
+
+When third-party code, styles or assets are added under a compatible licence,
+list each one here with its name, licence and copyright notice.
 
 Names of products, AI assistants, services and projects mentioned in this
 project are trademarks of their respective owners and are used only to

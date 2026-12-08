@@ -1,0 +1,182 @@
+package crypto
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"filippo.io/age"
+)
+
+// newTestIdentity returns a freshly generated identity. Keys in tests are
+// always generated at test time, never written into the source.
+func newTestIdentity(tb testing.TB) *Identity {
+	tb.Helper()
+	id, err := NewIdentity()
+	if err != nil {
+		tb.Fatalf("NewIdentity: %v", err)
+	}
+	return id
+}
+
+// classicKeys returns a real, valid classic X25519 recipient and identity in
+// their age text forms, to prove that valid classic keys are refused and not
+// only garbage.
+func classicKeys(tb testing.TB) (recipient, identity string) {
+	tb.Helper()
+	id, err := age.GenerateX25519Identity()
+	if err != nil {
+		tb.Fatalf("GenerateX25519Identity: %v", err)
+	}
+	return id.Recipient().String(), id.String()
+}
+
+// exportString returns the private key text of id, for tests that look for it
+// in output.
+func exportString(tb testing.TB, id *Identity) string {
+	tb.Helper()
+	b, err := id.Export()
+	if err != nil {
+		tb.Fatalf("Export: %v", err)
+	}
+	return string(b)
+}
+
+// keyTypePrefixLen covers the fixed type prefix of every key text
+// ("AGE-SECRET-KEY-PQ-1" is the longest, with 19 characters). Messages are
+// allowed to name the prefix, because it is public, so the checks start after it.
+const keyTypePrefixLen = 20
+
+// assertNoWindow fails if any run of window characters of the key body of secret,
+// the part after its type prefix, appears in text. It never prints the secret.
+func assertNoWindow(tb testing.TB, what, text, secret string, window int) {
+	tb.Helper()
+	for i := min(keyTypePrefixLen, len(secret)); i+window <= len(secret); i++ {
+		if strings.Contains(text, secret[i:i+window]) {
+			tb.Fatalf("%s contains part of the private key (secret offset %d)", what, i)
+		}
+	}
+}
+
+// knownErrors are all the errors the key parsers can return. They are constant
+// messages, so an error that is one of them cannot contain any of the input.
+var knownErrors = []error{
+	ErrClassicKey, ErrUnsupportedKey, ErrPrivateKeyGiven, ErrMalformedKey,
+	ErrNoIdentity, ErrMultipleIdentities, ErrNoKey,
+}
+
+// requireKnownError fails unless err is exactly one of knownErrors. It compares
+// the values themselves and does not use errors.Is, because a wrapped error
+// could carry extra text, and extra text is what must never happen.
+func requireKnownError(tb testing.TB, err error) {
+	tb.Helper()
+	if !slices.Contains(knownErrors, err) {
+		tb.Fatalf("error is not one of the package's own error values: %T", err)
+	}
+}
+
+// A minimal bech32 codec (BIP 173 checksum, no length limit), used only to build
+// test inputs that have a valid checksum but the wrong type or key material.
+// It is checked against real age keys in TestTestCodecMatchesAge.
+
+const bech32Charset = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+func bech32Polymod(values []byte) uint32 {
+	gen := [5]uint32{0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3}
+	chk := uint32(1)
+	for _, v := range values {
+		top := chk >> 25
+		chk = (chk&0x1ffffff)<<5 ^ uint32(v)
+		for i := range 5 {
+			if (top>>i)&1 == 1 {
+				chk ^= gen[i]
+			}
+		}
+	}
+	return chk
+}
+
+func bech32ExpandHRP(hrp string) []byte {
+	out := make([]byte, 0, 2*len(hrp)+1)
+	for i := range len(hrp) {
+		out = append(out, hrp[i]>>5)
+	}
+	out = append(out, 0)
+	for i := range len(hrp) {
+		out = append(out, hrp[i]&31)
+	}
+	return out
+}
+
+func bech32To5Bits(data []byte) []byte {
+	var out []byte
+	acc, bits := uint32(0), 0
+	for _, b := range data {
+		acc = acc<<8 | uint32(b)
+		bits += 8
+		for bits >= 5 {
+			bits -= 5
+			out = append(out, byte((acc>>bits)&31))
+		}
+	}
+	if bits > 0 {
+		out = append(out, byte((acc<<(5-bits))&31))
+	}
+	return out
+}
+
+func bech32From5Bits(values []byte) []byte {
+	var out []byte
+	acc, bits := uint32(0), 0
+	for _, v := range values {
+		acc = acc<<5 | uint32(v)
+		bits += 5
+		for bits >= 8 {
+			bits -= 8
+			out = append(out, byte((acc>>bits)&0xff))
+		}
+	}
+	return out
+}
+
+// bech32Encode encodes payload with a lower-case human-readable part. Callers
+// that need capitals, as in AGE-SECRET-KEY-PQ-1..., upper-case the result.
+func bech32Encode(hrp string, payload []byte) string {
+	values := bech32To5Bits(payload)
+	sum := append(bech32ExpandHRP(hrp), values...)
+	sum = append(sum, 0, 0, 0, 0, 0, 0)
+	mod := bech32Polymod(sum) ^ 1
+	for i := range 6 {
+		values = append(values, byte((mod>>(5*(5-i)))&31))
+	}
+	var sb strings.Builder
+	sb.WriteString(hrp)
+	sb.WriteByte('1')
+	for _, v := range values {
+		sb.WriteByte(bech32Charset[v])
+	}
+	return sb.String()
+}
+
+// bech32Decode splits a valid bech32 string into its lower-case human-readable
+// part and payload, and fails the test if the string is not valid.
+func bech32Decode(tb testing.TB, s string) (hrp string, payload []byte) {
+	tb.Helper()
+	s = strings.ToLower(s)
+	pos := strings.LastIndex(s, "1")
+	if pos < 1 {
+		tb.Fatal("bech32Decode: no separator")
+	}
+	values := make([]byte, 0, len(s)-pos-1)
+	for _, c := range s[pos+1:] {
+		i := strings.IndexRune(bech32Charset, c)
+		if i < 0 {
+			tb.Fatal("bech32Decode: character outside the alphabet")
+		}
+		values = append(values, byte(i&31)) // i is an index into a 32-character alphabet
+	}
+	if len(values) < 6 || bech32Polymod(append(bech32ExpandHRP(s[:pos]), values...)) != 1 {
+		tb.Fatal("bech32Decode: bad checksum")
+	}
+	return s[:pos], bech32From5Bits(values[:len(values)-6])
+}
