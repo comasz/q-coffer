@@ -3,6 +3,7 @@ module github.com/comasz/q-coffer
 go 1.26
 
 require (
+	c2sp.org/CCTV/age v0.0.0-20260829155415-4448f2097b2d
 	filippo.io/age v1.3.2
 	github.com/pelletier/go-toml/v2 v2.4.3
 )

@@ -19,6 +19,11 @@ const (
 	ModeServer   = "server"
 )
 
+// maxRecipientsPerFile is the most recipients one encrypted file can be sealed
+// for. It is a fact about the file format (the same number is in internal/crypto,
+// which refuses larger limits), not a setting.
+const maxRecipientsPerFile = 1024
+
 // Duration is a time.Duration written in a settings file as a string such as "8h" or "10m".
 type Duration time.Duration
 
@@ -81,7 +86,10 @@ type Requests struct {
 	NonceTTL Duration `toml:"nonce_ttl"`
 }
 
-// Limits bounds sizes of what the vault accepts.
+// Limits bounds sizes of what the vault accepts. MaxSecretBytes and
+// MaxMetadataBytes are the largest secret and the largest name, note and
+// settings blob before encryption. MaxRecipients is the most recipients one
+// item is sealed for (owner, recovery and agents), at most 1024.
 type Limits struct {
 	MaxSecretBytes   int `toml:"max_secret_bytes"`
 	MaxMetadataBytes int `toml:"max_metadata_bytes"`
@@ -215,6 +223,11 @@ func (s Settings) Validate() error {
 		if v <= 0 {
 			return fmt.Errorf("%s must be greater than zero", name)
 		}
+	}
+	// One encrypted file can hold 1024 recipients and no more, so a larger limit
+	// would let an item be sealed that nobody could ever open.
+	if s.Limits.MaxRecipients > maxRecipientsPerFile {
+		return fmt.Errorf("limits.max_recipients must not be more than %d, the most one encrypted item can be sealed for", maxRecipientsPerFile)
 	}
 	if s.BreakGlass.ShowFor <= 0 || s.BreakGlass.LockoutFor <= 0 || s.BreakGlass.DrillInterval <= 0 {
 		return errors.New("break_glass.show_for, lockout_for and drill_interval must be longer than zero")

@@ -58,6 +58,7 @@ func TestParseRefusals(t *testing.T) {
 		"max below default":  "[grants]\nmax_expiry = \"1h\"\n",
 		"short nonce":        "[requests]\nnonce_ttl = \"60s\"\n",
 		"zero limit":         "[limits]\nmax_secret_bytes = 0\n",
+		"too many seals":     "[limits]\nmax_recipients = 1025\n",
 		"short code":         "[pairing]\ncode_digits = 4\n",
 		"hint with url":      "[[format_hints]]\nprefix = \"x-\"\nhost = \"https://example.com\"\n",
 		"syntax":             "[grants\n",
@@ -66,6 +67,16 @@ func TestParseRefusals(t *testing.T) {
 		if _, err := Parse([]byte(in)); err == nil {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+}
+
+func TestMostRecipientsIsExactlyWhatOneFileCanHold(t *testing.T) {
+	if _, err := Parse([]byte("[limits]\nmax_recipients = 1024\n")); err != nil {
+		t.Fatalf("1024 recipients fit in one file: %v", err)
+	}
+	_, err := Parse([]byte("[limits]\nmax_recipients = 1025\n"))
+	if err == nil || !strings.Contains(err.Error(), "limits.max_recipients") || !strings.Contains(err.Error(), "1024") {
+		t.Fatalf("1025 recipients must be refused with a message that names the setting and the limit: %v", err)
 	}
 }
 
