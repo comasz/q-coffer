@@ -55,7 +55,7 @@ These restate [SECURITY_MODEL.md](../SECURITY_MODEL.md) for people writing code.
 
 ## Conventions
 
-- Go 1.26 or newer (for `crypto/mldsa` and `crypto/hpke`).
+- Go 1.27 or newer: `crypto/mldsa` first shipped in Go 1.27 (`crypto/hpke` in Go 1.26), and `go.mod` says so.
 - Pure Go, no cgo, so the binary cross-compiles everywhere. SQLite through `modernc.org/sqlite`.
 - **Tests for every rule:** a classical-only TLS client is refused; a tampered ciphertext or signature fails; a request with an old timestamp or reused nonce fails; an agent cannot reach a break-glass item; an expired grant is refused; output scrubbing catches encoded values.
 - **Plain language.** Errors and audit entries are written for the owner, not as stack traces.
