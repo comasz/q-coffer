@@ -28,8 +28,8 @@ var (
 	// ErrMultipleIdentities means the text holds more than one private key.
 	ErrMultipleIdentities = errors.New("more than one private key was found; give one key at a time")
 
-	// ErrNoKey means an identity or recipient is empty, or the identity was
-	// destroyed.
+	// ErrNoKey means an identity, recipient, signing key or verifying key is
+	// empty, or the identity or signing key was destroyed.
 	ErrNoKey = errors.New("there is no key here: it is empty, or it was destroyed")
 )
 
@@ -76,4 +76,45 @@ var (
 	// q-coffer does not accept, such as a classic X25519 key, a passphrase or an
 	// SSH key. A file like that is not quantum-safe, so it is refused.
 	ErrUnsupportedSealed = errors.New("this data is also meant for a kind of key that is not quantum-safe or not supported, so q-coffer refuses to open it")
+)
+
+// Errors returned by the signing functions and the signing key parsers. Like
+// the ones above they are constants, so none of them can contain the data that
+// was being signed, checked or parsed, which may be a private key.
+var (
+	// ErrBadPurpose means a signature was to be made or checked for a purpose
+	// that does not exist. It is a mistake in the program that asked, never a
+	// problem with the data: every signature is made and checked for one of the
+	// listed purposes, and there is no default.
+	ErrBadPurpose = errors.New("the purpose of this signature is missing or unknown; this is a mistake in the program that asked, not in your data")
+
+	// ErrEmptyMessage means there was nothing to sign or to check.
+	ErrEmptyMessage = errors.New("there is nothing to sign or check: the data is empty")
+
+	// ErrMalformedSigningKey means the bytes are not a valid signing key (the
+	// private key).
+	ErrMalformedSigningKey = errors.New("this is not a valid q-coffer signing key: it is damaged, cut short or not a key; if it came from a backup, try another copy")
+
+	// ErrMalformedVerifyingKey means the bytes or text are not a valid verifying
+	// key (the public key).
+	ErrMalformedVerifyingKey = errors.New("this is not a valid q-coffer verifying key; copy it again, complete and exactly as shown, with nothing added")
+
+	// ErrUnsupportedFormat means a key or signature starts with a format version
+	// or algorithm that this version of q-coffer does not know. It is refused,
+	// never guessed at.
+	ErrUnsupportedFormat = errors.New("this was made in a format, or with an algorithm, that this version of q-coffer does not know, so it is refused; update q-coffer, and if that does not help the data is damaged")
+
+	// ErrMalformedSignature means the data is not a q-coffer signature: it is
+	// empty, cut short or has something added.
+	ErrMalformedSignature = errors.New("this is not a q-coffer signature: it is empty, cut short or has something added")
+
+	// ErrBadSignature means the signature does not match. It is damaged, it was
+	// made by another key or for another purpose, or the data it covers was
+	// changed. Nothing says which, and nothing needs to: it is not to be trusted.
+	ErrBadSignature = errors.New("the signature does not match: it is damaged, was made by another key or for another purpose, or the data it covers was changed")
+
+	// ErrSignFailed means signing failed for a reason that should not happen,
+	// and nothing was produced. This includes a signature that did not check out
+	// when it was tried before being handed over.
+	ErrSignFailed = errors.New("the data could not be signed")
 )

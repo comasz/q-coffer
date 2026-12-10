@@ -13,7 +13,7 @@ Use [Task](https://taskfile.dev) (go-task) with a single `Taskfile.yml` at the r
 | `setup` | Download Go modules and web app dependencies | |
 | `build` | Build the web app, embed it, build `bin/qcoffer` | |
 | `test` | All unit tests with the race detector | Fake secrets only; no network except `httptest` servers |
-| `test-interop` | Decrypt q-coffer exports with the standard `age` tool | Skips cleanly when `age` is not installed, unless `QCOFFER_TEST_REQUIRE_AGE` is set, which makes a missing tool a failure |
+| `test-interop` | Decrypt q-coffer exports with the standard `age` tool, and check q-coffer signatures with OpenSSL | Each part skips cleanly when its tool is missing (for signatures, an OpenSSL that knows ML-DSA, version 3.5 or newer), unless `QCOFFER_TEST_REQUIRE_AGE` or `QCOFFER_TEST_REQUIRE_OPENSSL_MLDSA` is set, which makes a missing tool a failure |
 | `fuzz` | Run the fuzz tests for a short, fixed time | |
 | `lint` | `go vet`, golangci-lint, `check-crypto` | |
 | `format` | Format Go and TypeScript | |
@@ -27,4 +27,4 @@ Use [Task](https://taskfile.dev) (go-task) with a single `Taskfile.yml` at the r
 
 ## Continuous integration
 
-Run on every pull request and push to main: `test`, `lint`, `check-secrets`, `check-licences`, `check-data` and `check-crypto`. The test job installs a pinned `age` and sets `QCOFFER_TEST_REQUIRE_AGE`, so the interop tests really run. A separate Secret scan workflow runs gitleaks over the full history. In the GitHub repository settings, turn on secret scanning with push protection and Dependabot alerts.
+Run on every pull request and push to main: `test`, `lint`, `check-secrets`, `check-licences`, `check-data` and `check-crypto`. The test job installs a pinned `age` and sets `QCOFFER_TEST_REQUIRE_AGE`, so the age interop tests really run. It also sets `QCOFFER_TEST_REQUIRE_OPENSSL_MLDSA`: the OpenSSL on the runner image is 3.5 or newer and can do ML-DSA, so the signature interop tests really run too. Where a developer's OpenSSL cannot do ML-DSA, as is the case with the LibreSSL that ships with macOS, those tests skip, and the known-answer signatures pinned in the tests, which three independent implementations agree on, carry the same comparison in every run. A separate Secret scan workflow runs gitleaks over the full history. In the GitHub repository settings, turn on secret scanning with push protection and Dependabot alerts.

@@ -1,6 +1,6 @@
 module github.com/comasz/q-coffer
 
-go 1.26
+go 1.27
 
 require (
 	c2sp.org/CCTV/age v0.0.0-20260829155415-4448f2097b2d
