@@ -21,3 +21,104 @@ c2sp.org/CCTV/age 0BSD
 # Required by the vectors module for the program that generates them. It is in
 # the module graph but is not compiled into anything, not even a test.
 github.com/evanw/esbuild MIT
+# OpenBao's SDK module. Only its helper/shamir package is compiled, to split the
+# break-glass key (see docs/01-crypto-spec.md), and that package imports nothing
+# but the standard library.
+github.com/openbao/openbao/sdk/v2 MPL-2.0
+# Every module below is in the module graph only because the SDK module's go.mod
+# requires it for the SDK's other packages. None of them is compiled into
+# q-coffer, not even into a test (`go list -deps -test ./...` names six modules,
+# of which these are none). They are listed because the check looks at every
+# module the graph names. Each licence was read from the module's own licence
+# files; where a module has more than one, its main one is given and the others
+# are named after it.
+cel.dev/cel-go Apache-2.0  # also BSD-3-Clause parts
+cel.dev/expr Apache-2.0
+github.com/Azure/go-ntlmssp MIT
+github.com/Microsoft/go-winio MIT
+github.com/antlr4-go/antlr/v4 BSD-3-Clause
+github.com/armon/go-metrics MIT
+github.com/armon/go-radix MIT
+github.com/cenkalti/backoff/v5 MIT
+github.com/cespare/xxhash/v2 MIT
+github.com/containerd/errdefs Apache-2.0
+github.com/containerd/errdefs/pkg Apache-2.0
+github.com/containerd/log Apache-2.0
+github.com/distribution/reference Apache-2.0
+github.com/docker/go-connections Apache-2.0
+github.com/docker/go-units Apache-2.0
+github.com/evanphx/json-patch/v5 BSD-3-Clause
+github.com/fatih/color MIT
+github.com/felixge/httpsnoop MIT
+github.com/go-asn1-ber/asn1-ber MIT
+github.com/go-jose/go-jose/v4 Apache-2.0
+github.com/go-ldap/ldap/v3 MIT
+github.com/go-logr/logr Apache-2.0
+github.com/go-logr/stdr Apache-2.0
+github.com/go-test/deep MIT
+github.com/go-viper/mapstructure/v2 MIT
+github.com/golang/protobuf BSD-3-Clause
+github.com/golang/snappy BSD-3-Clause
+github.com/google/uuid BSD-3-Clause
+github.com/hashicorp/errwrap MPL-2.0
+github.com/hashicorp/go-cleanhttp MPL-2.0
+github.com/hashicorp/go-hclog MIT
+github.com/hashicorp/go-immutable-radix MPL-2.0
+github.com/hashicorp/go-metrics MIT
+github.com/hashicorp/go-multierror MPL-2.0
+github.com/hashicorp/go-plugin MPL-2.0
+github.com/hashicorp/go-retryablehttp MPL-2.0
+github.com/hashicorp/go-secure-stdlib/base62 MPL-2.0
+github.com/hashicorp/go-secure-stdlib/mlock MPL-2.0
+github.com/hashicorp/go-secure-stdlib/parseutil MPL-2.0
+github.com/hashicorp/go-secure-stdlib/strutil MPL-2.0
+github.com/hashicorp/go-secure-stdlib/tlsutil MPL-2.0
+github.com/hashicorp/go-sockaddr MPL-2.0
+github.com/hashicorp/go-uuid MPL-2.0
+github.com/hashicorp/go-version MPL-2.0
+github.com/hashicorp/golang-lru MPL-2.0
+github.com/hashicorp/golang-lru/v2 MPL-2.0
+github.com/hashicorp/hcl MPL-2.0
+github.com/hashicorp/yamux MPL-2.0
+github.com/jackc/pgpassfile MIT
+github.com/jackc/pgservicefile MIT
+github.com/jackc/pgx/v5 MIT
+github.com/jackc/puddle/v2 MIT
+github.com/klauspost/compress BSD-3-Clause  # also Apache-2.0 and MIT parts
+github.com/mattn/go-colorable MIT
+github.com/mattn/go-isatty MIT
+github.com/mitchellh/copystructure MIT
+github.com/mitchellh/go-testing-interface MIT
+github.com/mitchellh/mapstructure MIT
+github.com/mitchellh/reflectwalk MIT
+github.com/moby/docker-image-spec Apache-2.0
+github.com/moby/go-archive Apache-2.0
+github.com/moby/moby/api Apache-2.0
+github.com/moby/moby/client Apache-2.0
+github.com/moby/patternmatcher Apache-2.0
+github.com/moby/sys/sequential Apache-2.0
+github.com/moby/sys/user Apache-2.0
+github.com/moby/sys/userns Apache-2.0
+github.com/oklog/run Apache-2.0
+github.com/openbao/go-kms-wrapping/v2 MPL-2.0
+github.com/openbao/openbao/api/v2 MPL-2.0
+github.com/opencontainers/go-digest Apache-2.0  # its documentation, not compiled or shipped, is CC-BY-SA-4.0
+github.com/opencontainers/image-spec Apache-2.0
+github.com/ryanuber/go-glob MIT
+github.com/sirupsen/logrus MIT
+github.com/stretchr/objx MIT
+github.com/stretchr/testify MIT
+github.com/tink-crypto/tink-go/v2 Apache-2.0
+go.opentelemetry.io/auto/sdk Apache-2.0
+go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp Apache-2.0  # also BSD-3-Clause parts
+go.opentelemetry.io/otel Apache-2.0  # also BSD-3-Clause parts
+go.opentelemetry.io/otel/metric Apache-2.0  # also BSD-3-Clause parts
+go.opentelemetry.io/otel/trace Apache-2.0  # also BSD-3-Clause parts
+go.yaml.in/yaml/v3 Apache-2.0  # also MIT, for the parts ported from libyaml
+golang.org/x/exp BSD-3-Clause
+golang.org/x/sync BSD-3-Clause
+golang.org/x/time BSD-3-Clause
+google.golang.org/genproto/googleapis/api Apache-2.0
+google.golang.org/genproto/googleapis/rpc Apache-2.0
+google.golang.org/grpc Apache-2.0
+google.golang.org/protobuf BSD-3-Clause
