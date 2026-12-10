@@ -9,7 +9,7 @@ How q-coffer encrypts, signs and splits keys. The short version: everything encr
 | Purpose | Algorithm | Implementation | Why |
 | --- | --- | --- | --- |
 | Encrypting secrets and sealed messages | age v1.3 hybrid recipients (`mlkem768x25519`, ML-KEM-768 + X25519, also known as X-Wing), payload ChaCha20-Poly1305 | `filippo.io/age` | Open, audited, widely used format. Hybrid: safe if either ML-KEM or X25519 holds. Exports can be decrypted with the standard `age` tool. |
-| Signing grants, requests and audit entries | ML-DSA-65 (FIPS 204), with a context string per purpose | Go `crypto/mldsa` | NIST standard, in the Go standard library. |
+| Signing grants, requests, audit entries, pairings, break-glass releases and stored secret versions | ML-DSA-65 (FIPS 204), with a context string per purpose | Go `crypto/mldsa` (Go 1.27 or newer) | NIST standard, in the Go standard library. |
 | Transport | TLS 1.3, key exchange `X25519MLKEM768` only | Go `crypto/tls` | Hybrid post-quantum key exchange. Classical-only clients are refused. |
 | Hashing (audit chain, fingerprints) | SHA-512 | Go `crypto/sha512` | Large margin against quantum search. |
 | Splitting break-glass keys | XOR for 2-of-2; Shamir secret sharing over GF(256) for 2-of-3 | A vetted, licence-compatible Shamir implementation (for example OpenBao's, MPL-2.0) | Information-theoretically secure, so unaffected by quantum computers. Never written from scratch. |
@@ -19,7 +19,7 @@ How q-coffer encrypts, signs and splits keys. The short version: everything encr
 
 **Signatures are ML-DSA-65 alone, not a hybrid.** Hybrid (composite) ML-DSA signatures are still being standardised. Every signed format carries an algorithm identifier and a version, so composite signatures can be added once the IETF standard is published, without breaking old data.
 
-**Context strings.** Every ML-DSA signature uses a context string naming its purpose, so a signature made for one purpose can never be replayed for another: `q-coffer/v1/grant`, `q-coffer/v1/request`, `q-coffer/v1/audit`, `q-coffer/v1/pairing`, `q-coffer/v1/release` and `q-coffer/v1/item`, which covers a stored secret version (see [Sealed messages](#sealed-messages)).
+**Context strings.** Every ML-DSA signature uses a context string naming its purpose, so a signature made for one purpose can never be replayed for another: `q-coffer/v1/grant`, `q-coffer/v1/request`, `q-coffer/v1/audit`, `q-coffer/v1/pairing`, `q-coffer/v1/release` and `q-coffer/v1/item`, which covers a stored secret version (see [Sealed messages](#sealed-messages)). How a signature is made, checked and written down is in [Signatures](#signatures).
 
 ## Identities
 
@@ -27,7 +27,7 @@ An identity is a key pair. Private keys never leave the device they were made on
 
 | Identity | Made on | Keys | Private key kept in |
 | --- | --- | --- | --- |
-| **Owner** | First owner device, during setup | age hybrid identity (decrypt) and ML-DSA-65 (sign grants) | Wrapped by a device key: the OS keychain on desktops, or a key derived from a passkey (WebAuthn PRF) in the browser |
+| **Owner** | First owner device, during setup | age hybrid identity (decrypt) and ML-DSA-65 (sign grants and secret versions) | Wrapped by a device key: the OS keychain on desktops, or a key derived from a passkey (WebAuthn PRF) in the browser |
 | **Recovery** | During setup | age hybrid identity | Only on the printed recovery kit (text and QR code). The vault keeps only the public recipient. |
 | **Agent** | The agent's machine, at pairing | age hybrid identity and ML-DSA-65 | The OS keychain, or a file readable only by the user (mode 0600) where no keychain exists |
 | **Break glass** | During setup | age hybrid identity, split into shares | Never whole. See below. |
@@ -88,6 +88,59 @@ So every sealed file that is stored is covered by a record signed by its owner t
 | Too large, too many recipients | Over the limits. | Refuse. |
 
 **Memory.** Go cannot erase the copies of a message that the age library makes while it works, so wiping is a best effort. The caller erases the result of `Open` when it is done with it.
+
+## Signatures
+
+`Sign` signs a message with a signing key, for one purpose, and `Verify` checks the signature with the matching verifying key and the same purpose. They are the only way the rest of q-coffer signs or checks a grant, a request, an audit entry, a pairing, a break-glass release or a stored secret version.
+
+**Keys and formats.** A signing key is an ML-DSA-65 private key, kept as the 32-byte seed it is made from, so its public half is always derived from it and the two cannot disagree. A verifying key is the public half. Every binary form starts with two bytes, the format version and the algorithm (both 1 today), and a reader refuses every other pair instead of guessing, so that another algorithm, such as a composite signature, can be added later without old data being misread.
+
+| | Binary form | Size |
+| --- | --- | --- |
+| Signing key | version, algorithm, seed | 34 bytes |
+| Verifying key | version, algorithm, ML-DSA-65 public key | 1954 bytes |
+| Signature | version, algorithm, ML-DSA-65 signature | 3311 bytes |
+
+A verifying key is also written as text: the unpadded URL-safe base64 of RFC 4648, 2606 characters, with exactly one text for each key so that it can sit in a URL, a file name, JSON or TOML. Its fingerprint is the SHA-512 hash of that text, in hex. A signing key never turns into text by accident: printing, logging or encoding one gives a short placeholder that names it by its fingerprint, or an error, and `Export` is the only way to get the key out.
+
+**Purposes.** Every signature is made for one purpose, which is the ML-DSA context string, part of what is signed. A signature made for one purpose fails for every other purpose, with the same key and the same message. The program picks one of the six below. It cannot pass other text, there is no default, and the empty purpose is an error.
+
+| Purpose | Context string | Signs |
+| --- | --- | --- |
+| Grant | `q-coffer/v1/grant` | The owner's permission for an agent to use a secret |
+| Request | `q-coffer/v1/request` | One request to the vault, by the agent or device that makes it |
+| Audit | `q-coffer/v1/audit` | One entry of the audit log, by the server |
+| Pairing | `q-coffer/v1/pairing` | The pairing of a new agent or device |
+| Release | `q-coffer/v1/release` | The approval that releases a share of a break-glass key |
+| Item | `q-coffer/v1/item` | One stored version of a secret, by the owner |
+
+**What a signature says.** That the holder of the key signed exactly these bytes, for this purpose. It says nothing more, and the caller must supply the rest:
+
+- *When.* A signature can be shown again later. What is signed must carry what makes it fresh and unique (a time, a nonce, a sequence number), and whoever checks the signature must check that too.
+- *What the bytes mean.* `Sign` signs the bytes it is given. A signed record must be written so that two different records can never have the same bytes, for example with fixed fields or with the length of each field written before it, or one signature could fit a record it was not made for. `Sign` and `Verify` set no limit on the size of a message, because what is signed is a short record that q-coffer builds itself; a large thing, such as a stored file, is signed through its SHA-512 hash.
+- *Whose key and which purpose.* The verifying key to check against must come from somewhere already trusted, such as the owner key stored at setup, and the purpose must come from the code that is checking. Neither may be taken from the signature or from the data it covers: a signature made with any key at all checks out against that key's own public half.
+
+**How it signs.** ML-DSA-65 as FIPS 204 defines it (the pure variant, not the pre-hash one), with the context string above. Every signature uses fresh randomness, which is FIPS 204's default, so signing the same message twice gives two different signatures that both check out. Before a signature is returned it is checked against the key's public half, so a signature that a fault or a bug damaged is never handed out.
+
+**Everything or nothing.** `Verify` answers yes or gives an error, never a partial answer. A signature that was cut short, added to or changed in any way, a changed message, another key and another purpose all fail. Only ML-DSA-65 is accepted: a key or a signature of another ML-DSA parameter set is refused, however well formed it is.
+
+**What is refused on purpose.** A purpose that does not exist. An empty message, which is nearly always a record that was never filled in, and whose signature would be good for every other empty record of the same purpose. A signing key whose seed is all zeros, which anybody can compute and which means a buffer was read before it was filled in. A verifying key or its text in any form but the exact one.
+
+**Errors.** As with sealing, they are constants written for the owner, and none contains any of the data.
+
+| Error | Meaning | What a caller does |
+| --- | --- | --- |
+| The signature does not match | It is damaged, was made by another key or for another purpose, or the data it covers was changed. Nothing says which. | An integrity alarm: refuse the record, treat it as forged or damaged, and audit it. |
+| Not a signature | It is empty, cut short or has something added. | Refuse. |
+| A format or algorithm this version does not know | The version or algorithm bytes are not 1 and 1. | Refuse, and update q-coffer. |
+| Unknown purpose | The program asked for a purpose that does not exist. | A bug in the program, not in the data. |
+| Nothing to sign | The message is empty. | A bug in the program. |
+| No key | The key is empty, or the signing key was destroyed. | |
+| Could not sign | Signing failed, or the result did not check out. Nothing was made. | Should not happen. Report it. |
+
+**Standard signatures.** The 3309 bytes after the two header bytes are an ordinary FIPS 204 signature over the message, made with the context string, and a key made from a seed is the standard ML-DSA-65 key for that seed. The tests pin twelve deterministic signatures that Go, OpenSSL and a pure JavaScript implementation all produce byte for byte, and, where an OpenSSL that knows ML-DSA is installed, check signatures in both directions with fresh randomness.
+
+**Memory.** Go cannot erase the copies of a key that the standard library makes, so `Destroy` stops a signing key from being used and releases it, and does not promise that it is gone from memory. Signing and checking never change what they are given.
 
 ## Break-glass key splitting
 

@@ -62,4 +62,30 @@
 // erased from Go, so wiping is a best effort: [Open] erases what it decrypted
 // into its result when it fails, and the caller should erase the result when it
 // is done with it.
+//
+// # Signing and verifying
+//
+// [Sign] signs a message with a [SigningKey] for one [Purpose], and [Verify]
+// checks the result against the matching [VerifyingKey] and the same purpose.
+// Signatures are ML-DSA-65 (FIPS 204) and nothing else. The purpose is the
+// context string of the signature scheme itself ("q-coffer/v1/grant" and so on),
+// so a signature made for one purpose fails for every other one, with the same
+// key and the same message. There is no default purpose, and a program cannot
+// pass text of its own.
+//
+// Keys and signatures start with two bytes, the format version and the
+// algorithm, and a reader refuses every pair it does not know. A [VerifyingKey]
+// can be compared, used as a map key and written as text (unpadded URL-safe
+// base64, one text for each key). A [SigningKey] never turns into text by
+// accident, like an [Identity]; it is the 32-byte seed the key is made from, and
+// leaves only through [SigningKey.Export].
+//
+// A signature says that the holder of the key signed exactly these bytes for this
+// purpose, and nothing more. It does not say when, so what is signed must carry
+// what makes it fresh and unique. It does not say what the bytes mean, so a record
+// must be written so that two different records never have the same bytes. And it
+// does not choose its own key or purpose: both must come from the code that is
+// checking, never from the signature or the data it covers. Every error is a
+// constant that says what went wrong in plain language and contains none of the
+// data.
 package crypto
