@@ -2,6 +2,8 @@ package crypto
 
 import (
 	"bytes"
+	"crypto/mldsa"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
@@ -187,6 +189,182 @@ func FuzzSealOpen(f *testing.F) {
 		}
 		if len(plaintext) >= 16 && bytes.Contains(sealed, plaintext[:16]) {
 			t.Fatal("the sealed data shows the start of the message")
+		}
+	})
+}
+
+// FuzzVerify feeds Verify any purpose, message and signature. It must never
+// panic, and its answer must be one of two things: a refusal that is one of the
+// package's own errors, or an acceptance of a signature that was really made for
+// exactly this purpose and message. Only a few pairs were ever signed, so
+// accepting anything else would be a forgery. The answer must also agree with a
+// model that does not use the package's own checks: the header and size, then the
+// standard library's verification with the context string of the spec.
+func FuzzVerify(f *testing.F) {
+	key := newTestSigningKey(f)
+	pub := key.VerifyingKey()
+	rawPub, err := mldsa.NewPublicKey(mldsa.MLDSA65(), pub.Bytes()[headerLen:])
+	if err != nil {
+		f.Fatal(err)
+	}
+
+	messages := [][]byte{signedRecord, []byte(fakeSecret), patterned(300)}
+	signed := map[string]bool{} // the only (purpose, message) pairs with a signature
+	pair := func(p Purpose, message []byte) string { return p.String() + "\x00" + string(message) }
+
+	for _, message := range messages {
+		for _, purpose := range allPurposes {
+			sig := mustSign(f, key, purpose, message)
+			signed[pair(purpose, message)] = true
+			f.Add(uint8(purpose), message, sig)
+			f.Add(uint8(purpose), message, sig[:len(sig)-1])
+			f.Add(uint8(purpose), message, sig[headerLen:])
+			f.Add(uint8(purpose), message, append(bytes.Clone(sig), 0))
+			f.Add(uint8(purpose), message, flipBit(sig, 0, 0))
+			f.Add(uint8(purpose), message, flipBit(sig, 1, 0))
+			f.Add(uint8(purpose), message, flipBit(sig, 2, 5))
+			f.Add(uint8(purpose), message, flipBit(sig, 1500, 3))
+			f.Add(uint8(purpose), message, flipBit(sig, len(sig)-1, 7))
+			f.Add(uint8(purpose)%6+1, message, sig) // the next purpose, which it was not made for
+			f.Add(uint8(purpose), message[:len(message)-1], sig)
+		}
+	}
+	f.Add(uint8(0), signedRecord, mustSign(f, key, PurposeGrant, signedRecord))
+	f.Add(uint8(7), signedRecord, mustSign(f, key, PurposeGrant, signedRecord))
+	f.Add(uint8(1), []byte(nil), []byte(nil))
+	f.Add(uint8(1), signedRecord, []byte{1, 1})
+
+	f.Fuzz(func(t *testing.T, purposeByte uint8, message, signature []byte) {
+		purpose := Purpose(purposeByte)
+		err := Verify(pub, purpose, message, signature)
+
+		// The model.
+		context, known := purposeContexts[purpose]
+		wantAccept := known && len(message) > 0 && len(signature) == signatureLen &&
+			signature[0] == 1 && signature[1] == 1 &&
+			mldsa.Verify(rawPub, message, signature[headerLen:], &mldsa.Options{Context: context}) == nil
+		if (err == nil) != wantAccept {
+			t.Fatalf("Verify gave %v, but the model says accepted=%v", err, wantAccept)
+		}
+
+		if err != nil {
+			requireSignError(t, err)
+			return
+		}
+		if !signed[pair(purpose, message)] {
+			t.Fatalf("a signature was accepted for %s and a message that was never signed for it: a forgery", purpose)
+		}
+	})
+}
+
+// FuzzParseVerifyingKey checks the properties that must hold for any input: no
+// panic, a refusal is always one of the constant errors (so it cannot repeat the
+// input), and anything accepted is in canonical form, writes the same bytes and
+// the same text back, and can be used without a panic.
+func FuzzParseVerifyingKey(f *testing.F) {
+	key := newTestSigningKey(f)
+	good := key.VerifyingKey().Bytes()
+	for _, seed := range [][]byte{
+		good, good[:len(good)-1], append(bytes.Clone(good), 0), good[headerLen:], nil, {}, {1}, {1, 1}, {2, 1}, {1, 2},
+		flipBit(good, 0, 0), flipBit(good, 1, 1), flipBit(good, 700, 2), mustExport(f, key),
+		append([]byte{1, 1}, make([]byte, mldsa.MLDSA44PublicKeySize)...), append([]byte{1, 1}, make([]byte, mldsa.MLDSA87PublicKeySize)...),
+		append([]byte{1, 1}, make([]byte, mldsa.MLDSA65PublicKeySize)...),
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		got, err := ParseVerifyingKey(data)
+		if err != nil {
+			requireSignError(t, err)
+			if !got.IsZero() {
+				t.Fatal("a refused key must be the zero value")
+			}
+			return
+		}
+		if !bytes.Equal(got.Bytes(), data) || len(data) != verifyingKeyLen || data[0] != 1 || data[1] != 1 {
+			t.Fatal("accepted something that is not a key in canonical form")
+		}
+		viaText, err := ParseVerifyingKeyText(got.String())
+		if err != nil || viaText != got {
+			t.Fatalf("an accepted key does not read back from its text: %v", err)
+		}
+		if len(got.Fingerprint()) != 128 || len(got.String()) != verifyingKeyTextLen {
+			t.Fatal("the fingerprint or the text has the wrong length")
+		}
+		// Using any accepted key is safe, and nothing is accepted that was not signed.
+		if err := Verify(got, PurposeGrant, signedRecord, make([]byte, signatureLen)); err == nil {
+			t.Fatal("an all-zero signature was accepted")
+		}
+	})
+}
+
+// FuzzParseVerifyingKeyText is the same for the text form, which must be exactly
+// what String writes.
+func FuzzParseVerifyingKeyText(f *testing.F) {
+	key := newTestSigningKey(f)
+	text := key.VerifyingKey().String()
+	recipient := newTestIdentity(f).Recipient().String()
+	for _, seed := range []string{
+		text, text[:len(text)-1], text + "A", text + "\n", " " + text, strings.ToUpper(text), strings.ToLower(text),
+		text[:len(text)-1] + "B", text[:100] + "+" + text[101:], text[:len(text)-2] + "==", "", "A", strings.Repeat("A", len(text)),
+		recipient, base64.RawURLEncoding.EncodeToString(mustExport(f, key)), base64.StdEncoding.EncodeToString(key.VerifyingKey().Bytes()),
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, s string) {
+		got, err := ParseVerifyingKeyText(s)
+		if err != nil {
+			requireSignError(t, err)
+			if !got.IsZero() {
+				t.Fatal("a refused key must be the zero value")
+			}
+			return
+		}
+		if got.String() != s {
+			t.Fatal("accepted text that is not the canonical form")
+		}
+		again, err := ParseVerifyingKey(got.Bytes())
+		if err != nil || again != got {
+			t.Fatalf("an accepted key does not read back from its bytes: %v", err)
+		}
+	})
+}
+
+// FuzzParseSigningKey does the same for private keys. Whatever is accepted must
+// be exactly the canonical bytes, must sign, and must not be the all-zero seed.
+func FuzzParseSigningKey(f *testing.F) {
+	key := newTestSigningKey(f)
+	good := mustExport(f, key)
+	for _, seed := range [][]byte{
+		good, good[:len(good)-1], append(bytes.Clone(good), 0), good[headerLen:], nil, {}, {1}, {1, 1}, {2, 1}, {1, 2},
+		append([]byte{1, 1}, make([]byte, 32)...), append([]byte{1, 1}, bytes.Repeat([]byte{0xff}, 32)...),
+		flipBit(good, 0, 0), flipBit(good, 2, 0), flipBit(good, 33, 7), key.VerifyingKey().Bytes(),
+		[]byte(exportString(f, newTestIdentity(f))),
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		got, err := ParseSigningKey(data)
+		if err != nil {
+			requireSignError(t, err)
+			if got != nil {
+				t.Fatal("a refused key must be nil")
+			}
+			return
+		}
+		exported, err := got.Export()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(exported, data) || len(data) != signingKeyLen || isAllZero(data[headerLen:]) {
+			t.Fatal("accepted something that is not a signing key in canonical form, or the all-zero seed")
+		}
+		sig, err := Sign(got, PurposeItem, signedRecord)
+		if err != nil || Verify(got.VerifyingKey(), PurposeItem, signedRecord, sig) != nil {
+			t.Fatalf("an accepted signing key cannot sign: %v", err)
 		}
 	})
 }

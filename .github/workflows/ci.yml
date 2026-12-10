@@ -25,6 +25,9 @@ jobs:
           # Fail, instead of skipping, when the age tool is missing, so the
           # interop tests cannot pass without running.
           QCOFFER_TEST_REQUIRE_AGE: "1"
+          # The same for OpenSSL's ML-DSA: the runner image has OpenSSL 3.5 or
+          # newer, so the signature interop tests really run too.
+          QCOFFER_TEST_REQUIRE_OPENSSL_MLDSA: "1"
         run: task test
 
   lint:

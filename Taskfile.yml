@@ -19,7 +19,7 @@ tasks:
       - go test -race ./...
 
   test-interop:
-    desc: Decrypt q-coffer exports with the standard age tool (skips if age is missing)
+    desc: Check q-coffer output with the age tool and OpenSSL (each is skipped if missing)
     cmds:
       - go test -race -run Interop ./...
 
