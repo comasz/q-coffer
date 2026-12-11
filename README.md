@@ -46,6 +46,7 @@ q-coffer stores secrets and lets people and agents use them safely. It does not 
 
 - ML-KEM, ML-DSA and the X-Wing hybrid KEM from the Go standard library.
 - [age](https://github.com/FiloSottile/age) v1.3 post-quantum recipients for everything that is encrypted.
+- Shamir secret sharing from [OpenBao](https://openbao.org)'s SDK, to split break-glass keys. It is information-theoretically secure, so quantum computers gain nothing against it.
 - Passkeys (WebAuthn) for approvals, including the cross-device QR flow built into every modern phone.
 
 No home-made cryptography. See the [crypto spec](docs/01-crypto-spec.md) for every algorithm and why it was chosen.

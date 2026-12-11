@@ -18,6 +18,11 @@ licence. The full licence text of each is in that project's source repository.
   Copyright 2009 The Go Authors
 - go-toml (github.com/pelletier/go-toml/v2), MIT
   Copyright (c) 2021 - 2023 Thomas Pelletier
+- Shamir's secret sharing, the helper/shamir package of the OpenBao SDK
+  (github.com/openbao/openbao/sdk/v2, version v2.7.1), MPL-2.0
+  Copyright (c) 2015 HashiCorp, Inc.
+  It is used unmodified, as a Go module. Its source code is available at
+  https://github.com/openbao/openbao/tree/sdk/v2.7.1/sdk/helper/shamir
 
 When third-party code, styles or assets are added under a compatible licence,
 list each one here with its name, licence and copyright notice.

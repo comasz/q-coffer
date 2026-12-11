@@ -40,6 +40,9 @@ var cryptoPrefixes = []string{
 	"golang.org/x/crypto",
 	"filippo.io/age",
 	"github.com/cloudflare/circl",
+	// Secret sharing, which splits the break-glass key. Only this package of
+	// OpenBao's SDK is named, so that taking another one is a decision.
+	"github.com/openbao/openbao/sdk/v2/helper/shamir",
 }
 
 // exceptions lets specific directories import specific crypto packages.

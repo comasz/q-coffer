@@ -18,7 +18,7 @@ Use [Task](https://taskfile.dev) (go-task) with a single `Taskfile.yml` at the r
 | `lint` | `go vet`, golangci-lint, `check-crypto` | |
 | `format` | Format Go and TypeScript | |
 | `check-secrets` | gitleaks over history, staged and unstaged changes, then the project's own patterns | Never prints a value |
-| `check-licences` | Fail on any dependency licence not compatible with Apache-2.0 | |
+| `check-licences` | Fail on any dependency licence not compatible with Apache-2.0 | Looks at every module the dependency graph names, compiled or not, so each must be listed with its licence in `scripts/licences.allow` |
 | `check-data` | Fail if a vault database, export, backup, key file or `.env` is tracked by git | |
 | `check-crypto` | Fail if any package outside `internal/crypto` imports a cryptographic package, or any banned algorithm is imported anywhere | Core security invariant |
 | `dev` | Run the vault locally with a throwaway data directory and fake secrets | |

@@ -29,6 +29,8 @@ linters:
               desc: cryptography belongs in internal/crypto
             - pkg: filippo.io/age
               desc: cryptography belongs in internal/crypto
+            - pkg: github.com/openbao/openbao/sdk/v2/helper/shamir
+              desc: secret sharing belongs in internal/crypto
         server-tls-only:
           list-mode: lax
           files:
@@ -40,6 +42,8 @@ linters:
               desc: cryptography belongs in internal/crypto
             - pkg: filippo.io/age
               desc: cryptography belongs in internal/crypto
+            - pkg: github.com/openbao/openbao/sdk/v2/helper/shamir
+              desc: secret sharing belongs in internal/crypto
         banned-algorithms:
           list-mode: lax
           files:
