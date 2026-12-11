@@ -65,11 +65,8 @@ func newSigningKey(key *mldsa.PrivateKey) *SigningKey {
 //
 // ParseSigningKey does not keep data, so the caller may erase it afterwards.
 func ParseSigningKey(data []byte) (*SigningKey, error) {
-	if len(data) < headerLen {
-		return nil, ErrMalformedSigningKey
-	}
-	if data[0] != formatV1 || data[1] != algMLDSA65 {
-		return nil, ErrUnsupportedFormat
+	if err := checkHeader(data, algMLDSA65, ErrMalformedSigningKey); err != nil {
+		return nil, err
 	}
 	if len(data) != signingKeyLen {
 		return nil, ErrMalformedSigningKey

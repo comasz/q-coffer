@@ -66,13 +66,14 @@ func (l Limits) validate() error {
 	return nil
 }
 
-// maxSealedSize is the size above which Open refuses to look at data at all.
-// It leaves some room above the largest message these limits allow, and it stops
-// at the largest size there is, so that an absurdly large limit cannot overflow
-// into a bound that refuses everything.
+// maxSealedSize is the size above which Open refuses to look at data at all. It
+// is the size of the whole sealed message, the two header bytes included. It
+// leaves some room above the largest message these limits allow, and it stops at
+// the largest size there is, so that an absurdly large limit cannot overflow into
+// a bound that refuses everything.
 func (l Limits) maxSealedSize() int64 {
 	message := int64(l.MaxPlaintext)
-	extra := headerBase + headerPerRecipient*int64(l.MaxRecipients) + (message/chunkSize+1)*chunkOverhead
+	extra := headerLen + headerBase + headerPerRecipient*int64(l.MaxRecipients) + (message/chunkSize+1)*chunkOverhead
 	if message > math.MaxInt64-extra {
 		return math.MaxInt64
 	}
@@ -80,8 +81,10 @@ func (l Limits) maxSealedSize() int64 {
 }
 
 // Seal encrypts plaintext so that each of the recipients, and nobody else, can
-// open it with [Open]. The result is a standard age file, so the age tool can
-// decrypt it too ("age -d -i KEY FILE") with the identity of any one recipient.
+// open it with [Open]. The result is a sealed message: the two-byte header that
+// every q-coffer object starts with (the format version and the algorithm), then a
+// standard age file. [AgeFile] returns that file, which the age tool decrypts
+// ("age -d -i KEY FILE") with the identity of any one recipient.
 //
 // Every recipient is a hybrid post-quantum key (ML-KEM-768 with X25519), and
 // that is the only kind of recipient there is, so a classic key cannot be
@@ -113,6 +116,7 @@ func Seal(plaintext []byte, recipients []Recipient, lim Limits) ([]byte, error) 
 	}
 
 	var sealed bytes.Buffer
+	sealed.Write([]byte{formatV1, algAgeHybrid})
 	w, err := age.Encrypt(&sealed, targets...)
 	if err != nil {
 		// With a valid list of hybrid recipients the only thing left that can go
@@ -160,19 +164,28 @@ func hybridTargets(recipients []Recipient, most int) ([]age.Recipient, error) {
 	return targets, nil
 }
 
-// Open decrypts data that [Seal] sealed, or that the age tool encrypted to a
-// hybrid post-quantum recipient, using the identity of one of its recipients.
-// It returns all of the message or nothing: the whole file is checked, to its
-// last byte, before any plaintext is returned. Data that was cut short, added
-// to, rearranged or changed anywhere gives an error and no plaintext, however
-// cleverly it was done.
+// Open decrypts a sealed message that [Seal] made, using the identity of one of
+// its recipients. It returns all of the message or nothing: the whole file is
+// checked, to its last byte, before any plaintext is returned. Data that was cut
+// short, added to, rearranged or changed anywhere gives an error and no
+// plaintext, however cleverly it was done.
+//
+// The header comes first. Data that starts with a format version or an algorithm
+// that this version does not know is refused as such, whatever follows, and so is
+// a plain age file, which has no header: it can only have come from outside
+// q-coffer. The two header bytes are not protected by the encryption, so they say
+// which reader to use and nothing more; whatever must be sure that a stored message
+// is the one that was stored covers every byte of it, these two included.
 //
 // The errors say what went wrong, in plain language, and never contain any of
 // the data:
 //
 //   - [ErrNoKey]: the identity is nil, empty or destroyed.
+//   - [ErrUnsupportedFormat]: it starts with a format version or algorithm that
+//     this version of q-coffer does not know.
 //   - [ErrTooLarge]: the data is larger than the limits allow.
-//   - [ErrNotSealed]: it does not start like an age file.
+//   - [ErrNotSealed]: it has fewer than two bytes, or no age file after the
+//     header.
 //   - [ErrTooManyRecipients]: it names more recipients than Limits.MaxRecipients.
 //   - [ErrUnsupportedSealed]: it is also meant for a key that is not a hybrid
 //     post-quantum key, which q-coffer never writes and never accepts, even where
@@ -203,14 +216,9 @@ func Open(sealed []byte, id *Identity, lim Limits) ([]byte, error) {
 // test can watch whether the key is tried at all, and look at the buffer that
 // failed data was decrypted into.
 func open(sealed []byte, key age.Identity, lim Limits, alloc func(size int) []byte) ([]byte, error) {
-	if int64(len(sealed)) > lim.maxSealedSize() {
-		return nil, ErrTooLarge
-	}
-	// Check the first line here, rather than leave it to the library, so that
-	// something that is not an age file at all is told apart from a damaged one,
-	// and because the library's message quotes the start of what it was given.
-	if !bytes.HasPrefix(sealed, []byte(sealIntro)) {
-		return nil, ErrNotSealed
+	file, err := ageFile(sealed, lim.maxSealedSize())
+	if err != nil {
+		return nil, err
 	}
 
 	policy := &openPolicy{key: key, most: lim.MaxRecipients}
@@ -218,7 +226,7 @@ func open(sealed []byte, key age.Identity, lim Limits, alloc func(size int) []by
 	// returns, which proves where the message ends and how long it is. That lets
 	// the size be checked against the limit, and the result allocated once at the
 	// right size, before any of the message is decrypted into memory.
-	message, size, err := age.DecryptReaderAt(bytes.NewReader(sealed), int64(len(sealed)), policy)
+	message, size, err := age.DecryptReaderAt(bytes.NewReader(file), int64(len(file)), policy)
 	if err != nil {
 		return nil, policy.classify(err)
 	}
@@ -235,6 +243,49 @@ func open(sealed []byte, key age.Identity, lim Limits, alloc func(size int) []by
 		return nil, ErrCorrupt
 	}
 	return out, nil
+}
+
+// ageFile returns the age file inside a sealed message. It shares memory with
+// sealed. It checks, in this order, the header, then that sealed is no larger than
+// most bytes, then that the file starts like an age file.
+//
+// The header comes first, as in every other object, so that a message of a later
+// format, which may well be larger, is reported as one that is not known and not
+// as one that is too large. The size comes before anything else is looked at. The
+// first line is checked here, rather than left to the library, so that something
+// that is not an age file at all is told apart from a damaged one, and because the
+// library's message quotes the start of what it was given.
+func ageFile(sealed []byte, most int64) ([]byte, error) {
+	if err := checkHeader(sealed, algAgeHybrid, ErrNotSealed); err != nil {
+		return nil, err
+	}
+	if int64(len(sealed)) > most {
+		return nil, ErrTooLarge
+	}
+	file := sealed[headerLen:]
+	if !bytes.HasPrefix(file, []byte(sealIntro)) {
+		return nil, ErrNotSealed
+	}
+	return file, nil
+}
+
+// AgeFile returns the age file inside a sealed message: what [Seal] wrote, without
+// the two header bytes. It is what a backup or an export writes, so that people can
+// decrypt it with the age tool and their recovery key, without q-coffer
+// ("age -d -i KEY FILE").
+//
+// It checks the header and that what follows starts like an age file
+// ([ErrUnsupportedFormat], [ErrNotSealed]) and nothing else: it decrypts nothing,
+// and it does not check that the file is whole, is meant for hybrid recipients only
+// or is not larger than some limit. That is for [Open], and a message that Open
+// refuses is not made better by being exported. The caller owns the returned
+// slice, which is new and shares nothing with sealed.
+func AgeFile(sealed []byte) ([]byte, error) {
+	file, err := ageFile(sealed, math.MaxInt64)
+	if err != nil {
+		return nil, err
+	}
+	return bytes.Clone(file), nil
 }
 
 // openPolicy is the age.Identity that Open gives the library. Before the real

@@ -195,15 +195,12 @@ func Verify(key VerifyingKey, purpose Purpose, message, signature []byte) error 
 // openSignature checks the header and the size of a signature and returns the
 // ML-DSA signature inside it, which shares memory with signature.
 func openSignature(signature []byte) ([]byte, error) {
-	if len(signature) < headerLen {
-		return nil, ErrMalformedSignature
-	}
 	// Every key is an ML-DSA-65 key (ParseVerifyingKey refuses all others), so
 	// one comparison with the one known algorithm covers "this signature was made
 	// with the key's algorithm" as well. A second algorithm must make that
 	// comparison with the key's own.
-	if signature[0] != formatV1 || signature[1] != algMLDSA65 {
-		return nil, ErrUnsupportedFormat
+	if err := checkHeader(signature, algMLDSA65, ErrMalformedSignature); err != nil {
+		return nil, err
 	}
 	if len(signature) != signatureLen {
 		return nil, ErrMalformedSignature

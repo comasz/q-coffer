@@ -194,7 +194,7 @@ var testLimits = Limits{MaxPlaintext: 1 << 20, MaxRecipients: 32}
 // of the data.
 var sealErrors = append(slices.Clone(knownErrors),
 	ErrBadLimits, ErrTooLarge, ErrNoRecipients, ErrTooManyRecipients, ErrUnusableRecipient,
-	ErrSealFailed, ErrNotSealed, ErrWrongKey, ErrCorrupt, ErrUnsupportedSealed,
+	ErrSealFailed, ErrNotSealed, ErrWrongKey, ErrCorrupt, ErrUnsupportedSealed, ErrUnsupportedFormat,
 )
 
 // requireSealError fails unless err is exactly one of sealErrors. As with
@@ -256,11 +256,31 @@ func mustOpen(tb testing.TB, sealed []byte, id *Identity) []byte {
 	return plaintext
 }
 
-// sealedHeader splits a sealed file into the parts of its header. It relies on
-// the header being text: the first line, then recipient stanzas that each start
+// enveloped puts the header of a sealed message in front of a plain age file, the
+// opposite of what AgeFile does. Tests use it for age files that did not come from
+// Seal: the age tool's, the test vectors' and the ones built by hand.
+func enveloped(file []byte) []byte {
+	return append([]byte{formatV1, algAgeHybrid}, file...)
+}
+
+// mustAgeFile returns the age file inside a sealed message and fails the test on
+// any error.
+func mustAgeFile(tb testing.TB, sealed []byte) []byte {
+	tb.Helper()
+	file, err := AgeFile(sealed)
+	if err != nil {
+		tb.Fatalf("AgeFile: %v", err)
+	}
+	return file
+}
+
+// sealedHeader splits a sealed message into the parts of its age header. It relies
+// on the header being text: the first line, then recipient stanzas that each start
 // with "-> ", then a line that starts with "---" and carries the header's MAC.
-// What follows is the 16-byte nonce and the encrypted message.
+// What follows is the 16-byte nonce and the encrypted message. In front of all of
+// it is the two-byte header of the envelope.
 type sealedHeader struct {
+	envelope []byte   // the format version and the algorithm
 	intro    []byte   // "age-encryption.org/v1\n"
 	stanzas  [][]byte // each one whole, from its "-> " to the end of its last line
 	footer   []byte   // "--- MAC\n"
@@ -271,7 +291,11 @@ type sealedHeader struct {
 func splitSealed(tb testing.TB, original []byte) sealedHeader {
 	tb.Helper()
 	var h sealedHeader
-	sealed := bytes.Clone(original)
+	if len(original) < headerLen {
+		tb.Fatal("splitSealed: no envelope header")
+	}
+	h.envelope = slices.Clip(bytes.Clone(original[:headerLen]))
+	sealed := bytes.Clone(original[headerLen:])
 	rest := sealed
 	line := func() []byte {
 		i := bytes.IndexByte(rest, '\n')
@@ -306,6 +330,7 @@ func splitSealed(tb testing.TB, original []byte) sealedHeader {
 // join puts a header back together from its parts, in the order given.
 func (h sealedHeader) join() []byte {
 	var out []byte
+	out = append(out, h.envelope...)
 	out = append(out, h.intro...)
 	for _, s := range h.stanzas {
 		out = append(out, s...)

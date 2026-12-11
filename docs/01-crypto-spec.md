@@ -59,7 +59,11 @@ A recipient whose X25519 half is a point of small order is well-formed, but encr
 
 `Seal` encrypts a message to one or more recipients, and `Open` decrypts it with the identity of any one of them. They are the only way the rest of q-coffer encrypts or decrypts a secret, a name, a note or a share.
 
-**Format.** What `Seal` writes is an ordinary age file: the `age-encryption.org/v1` line, one `mlkem768x25519` recipient stanza for each recipient, a MAC, and the ChaCha20-Poly1305 payload in 64 KiB chunks. Nothing is added or changed, so `age -d -i KEY FILE` opens it with the identity of any one recipient, and `Open` opens what the `age` tool makes for hybrid recipients. `Seal` takes only hybrid recipients, so a classic key cannot be sealed to. A recipient named twice is written once. The file is not yet wrapped in q-coffer's own versioned envelope (see [Formats and versioning](#formats-and-versioning)); until it is, the first line is the only version marker, and `Open` refuses any other.
+**Format.** What `Seal` writes is a sealed message: the two bytes that every q-coffer object starts with (the format version and the algorithm, both 1, see [Formats and versioning](#formats-and-versioning)), then an ordinary age file: the `age-encryption.org/v1` line, one `mlkem768x25519` recipient stanza for each recipient, a MAC, and the ChaCha20-Poly1305 payload in 64 KiB chunks. The age file is not changed in any way. `AgeFile` takes the two bytes off, and `age -d -i KEY FILE` opens what is left with the identity of any one recipient; this is what an export writes, so that the age tool and the recovery kit open it without q-coffer. A stored message, header and all, is not an age file, and the age tool refuses it. `Open` opens what the age tool makes for hybrid recipients once those two bytes are put in front of it. `Seal` takes only hybrid recipients, so a classic key cannot be sealed to. A recipient named twice is written once. Algorithm 1 of a sealed message means exactly this: an age v1 file whose recipients are all hybrid.
+
+**The header comes first.** `Open` and `AgeFile` look at the two bytes before anything else, before the size and before the age file. Any pair other than 1, 1 is a format or an algorithm this version does not know and is refused as that, whatever follows and however large it is, so that a message of a later format is never reported as damaged or as too large. Fewer than two bytes are not a sealed message at all. A plain age file, which has no header, starts with the letter `a` and so is refused as an unknown format: it has to be put in its envelope first. With the right header, what follows must start with the age line, or it is not a sealed message.
+
+**The header is not protected by the encryption.** It sits outside the age file, so whoever stores a message can change it. Today that can only make the message unreadable, because only one pair is read. A second algorithm will need its reader to check that the body really is what the algorithm byte says. What makes sure that a stored message is the one that was stored is the signed record for it, which covers every byte, the header included.
 
 **Everything or nothing.** `Open` checks the whole file, to its last byte, before it returns anything. A file that was cut short (also exactly between two chunks), added to, rearranged, mixed with another file or changed in any single bit gives an error and no data, not even the part before the damage. A failed `Open` erases what it had already decrypted.
 
@@ -67,15 +71,15 @@ A recipient whose X25519 half is a point of small order is well-formed, but encr
 
 **Limits.** Both functions take limits from the settings: the largest message (`limits.max_secret_bytes` for a secret, `limits.max_metadata_bytes` for names and notes) and the most recipients (`limits.max_recipients`, at most 1024, which is all one age file can hold). Zero or missing limits are refused, so forgetting them can never mean "no limit". `Open` applies them too, because what it reads may come from a server that is not trusted. A limit must therefore never be lowered below what stored data was sealed with.
 
-**What the server learns.** The size of the file, which gives the length of the message exactly, and the number of recipients. It does not learn who they are, because hybrid recipients are anonymous, and it learns nothing of the message.
+**What the server learns.** The size of the message, which gives the length of the plain text exactly, the number of recipients, and the format version and algorithm. It does not learn who they are, because hybrid recipients are anonymous, and it learns nothing of the message.
 
 **What sealing does not do.**
 
 - It does not say who sealed a message. A recipient is a public key, the server knows every public key, and anyone who knows one can seal a message that its owner will open without complaint. A server could therefore make up a value.
-- It does not tie a message to a place or a time. A stored file can be swapped for another one sealed to the same recipients, or for an older version of itself.
+- It does not tie a message to a place or a time. A stored message can be swapped for another one sealed to the same recipients, or for an older version of itself.
 - It does not take back what a former recipient kept. Sealing again without them closes the new file to them, not the old one.
 
-So every sealed file that is stored is covered by a record signed by its owner that names the item, the version and the SHA-512 hash of the file (context `q-coffer/v1/item`), and readers check that record before they use the value. Sealing keeps a message secret, and the signature says where it belongs and who put it there.
+So every sealed message that is stored is covered by a record signed by its owner that names the item, the version and the SHA-512 hash of the whole message, the two header bytes included (context `q-coffer/v1/item`), and readers check that record before they use the value. Sealing keeps a message secret, and the signature says where it belongs and who put it there.
 
 **Errors.** They are written for the owner, never contain any of the data (the age library quotes the start of what it is given, so its errors are never passed on), and say what to do with the answer:
 
@@ -83,7 +87,8 @@ So every sealed file that is stored is covered by a record signed by its owner t
 | --- | --- | --- |
 | Wrong key | The data is sealed for other keys. A damaged part meant for this key reads the same way. | Routine, for example after an agent was revoked. |
 | Damaged or changed | The header or the message does not check out. | An integrity alarm: audit it, and treat the stored copy as bad. |
-| Not sealed by q-coffer | It does not start like an age file. | A bug or a wrong file. |
+| A format or algorithm this version does not know | The two header bytes are not 1 and 1: a message of a later format, a plain age file, or something else. | Refuse, and update q-coffer. If that does not help, the data is damaged. |
+| Not sealed by q-coffer | Fewer than two bytes, or no age file after the header. | A bug or a wrong file. |
 | Also meant for a key that is not quantum-safe | The refusal above. | Refuse, and report it. |
 | Too large, too many recipients | Over the limits. | Refuse. |
 
@@ -216,13 +221,23 @@ Each audit entry holds a sequence number, the time, the actor (owner, agent or d
 
 ## Formats and versioning
 
-- Every stored object starts with a format version and an algorithm identifier.
-- Unknown versions or algorithms are refused, never guessed.
+- Every binary object starts with two bytes: a format version and an algorithm identifier. Sealed messages, signatures, signing keys, verifying keys and shares all do, and they are the objects there are so far. Both bytes are 1 today.
+- The algorithm byte is scoped to the kind of object, so the same number means different things in different kinds:
+
+  | Kind | Algorithm 1 is |
+  | --- | --- |
+  | Sealed message | An age v1 file for hybrid ML-KEM-768 + X25519 recipients, ChaCha20-Poly1305 payload |
+  | Signature, signing key, verifying key | ML-DSA-65 (FIPS 204) |
+  | Share | Shamir's secret sharing over GF(2^8) |
+
+- The header does not say what kind of object it is, and a reader never uses it for that: it knows the kind from where it read the object, such as the column it came from. Two objects of different kinds and the same length can be mistaken for each other by a parser that checks only the header and the length: a sealed message of exactly the size of a verifying key is read as one. A verifying key therefore only ever comes from a store that is trusted, never from data that someone else can supply.
+- Every reader checks the two bytes first, before the length and before any other field. Unknown versions or algorithms are refused, never guessed, and a later format that is longer or shorter is reported as one that is not known, not as damaged. Fewer than two bytes are not an object of any format.
+- The two bytes are not authenticated by the object itself. They can be changed by whoever stores it, which today can only make the object unreadable. When a second algorithm of a kind is added, the reader must check that the algorithm byte agrees with what the object's body or its key says, and whatever must know that an object is the one that was stored covers all of its bytes with a signature or a hash.
 - A new algorithm is added as a new version. Old data stays readable until the owner re-encrypts it, which happens automatically in the background after an upgrade.
 
 ## Rules for crypto code
 
-- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `Sign`, `Verify`, `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
+- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `AgeFile` (for exports), `Sign`, `Verify`, `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
 - Banned everywhere: `crypto/md5`, `crypto/sha1` (except inside the TOTP library), `crypto/des`, `crypto/rc4`, `crypto/rsa`, `crypto/dsa`, `crypto/elliptic`, and `math/rand` outside tests.
-- Every function in `internal/crypto` has tests, including tampering tests (a changed byte must fail), wrong-key tests, and fuzz tests for every parser.
+- Every function in `internal/crypto` has tests, including tampering tests (a changed byte must fail), wrong-key tests, and fuzz tests for every parser. A test keeps the last one true: every exported function that takes bytes or text must be listed in `parsers_test.go`, either with the fuzz target that feeds it and calls it, or as a function that only writes.
 - Secret material is wiped from memory when no longer needed, where Go allows it. Secrets are never converted to strings for logging or errors.

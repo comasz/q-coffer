@@ -7,20 +7,9 @@ import (
 	"encoding/hex"
 )
 
-// The binary formats of keys and signatures start with two bytes: the format
-// version and the algorithm. Both are checked before anything else, and a
-// reader refuses every pair it does not know ([ErrUnsupportedFormat]), so a new
-// algorithm can be added later without old data being misread. The context
-// strings of [Purpose] carry the same version ("q-coffer/v1/...").
+// The sizes of the binary forms of signatures and keys. Each starts with the
+// two-byte header that format.go describes.
 const (
-	// formatV1 is the only format version there is.
-	formatV1 byte = 1
-
-	// algMLDSA65 names ML-DSA-65 (FIPS 204), the only algorithm there is.
-	algMLDSA65 byte = 1
-
-	headerLen = 2
-
 	// signatureLen is the size of a signature: the header and the ML-DSA-65
 	// signature itself.
 	signatureLen = headerLen + mldsa.MLDSA65SignatureSize
@@ -66,13 +55,10 @@ type VerifyingKey struct {
 // and anything of the wrong size ([ErrMalformedVerifyingKey]). The returned
 // error never contains data.
 func ParseVerifyingKey(data []byte) (VerifyingKey, error) {
-	if len(data) < headerLen {
-		return VerifyingKey{}, ErrMalformedVerifyingKey
-	}
 	// The header comes first, so a key that a newer q-coffer wrote, which may well
 	// have another size, is reported as one that is not known and not as damaged.
-	if data[0] != formatV1 || data[1] != algMLDSA65 {
-		return VerifyingKey{}, ErrUnsupportedFormat
+	if err := checkHeader(data, algMLDSA65, ErrMalformedVerifyingKey); err != nil {
+		return VerifyingKey{}, err
 	}
 	if len(data) != verifyingKeyLen {
 		return VerifyingKey{}, ErrMalformedVerifyingKey

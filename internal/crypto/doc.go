@@ -31,10 +31,12 @@
 // # Sealing and opening
 //
 // [Seal] encrypts a message to one or more recipients and [Open] decrypts it
-// with the identity of any one of them. What Seal writes is an ordinary age file
-// with one hybrid post-quantum recipient stanza per recipient, so the age tool
-// can open it too. Both take [Limits] on the size of the message and the number
-// of recipients, which the caller fills from the settings.
+// with the identity of any one of them. What Seal writes starts with the two bytes
+// that every q-coffer object starts with (see below), and then is an ordinary age
+// file with one hybrid post-quantum recipient stanza per recipient. [AgeFile]
+// takes the two bytes off, and the age tool opens what is left. Both Seal and Open
+// take [Limits] on the size of the message and the number of recipients, which the
+// caller fills from the settings.
 //
 // Open returns all of a message or nothing. It checks the whole file, to the
 // last byte, before it returns any plaintext, so data that was cut short, added
@@ -73,8 +75,11 @@
 // key and the same message. There is no default purpose, and a program cannot
 // pass text of its own.
 //
-// Keys and signatures start with two bytes, the format version and the
-// algorithm, and a reader refuses every pair it does not know. A [VerifyingKey]
+// Keys and signatures, like sealed messages and shares, start with two bytes, the
+// format version and the algorithm, and a reader refuses every pair it does not
+// know, before it looks at anything else. The algorithm byte is scoped to the kind
+// of object, so the header does not say what kind an object is: a reader knows that
+// from where the object came from. A [VerifyingKey]
 // can be compared, used as a map key and written as text (unpadded URL-safe
 // base64, one text for each key). A [SigningKey] never turns into text by
 // accident, like an [Identity]; it is the 32-byte seed the key is made from, and
