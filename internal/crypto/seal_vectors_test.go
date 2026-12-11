@@ -175,7 +175,7 @@ func TestAgeTestVectors(t *testing.T) {
 				want = d.want
 			}
 
-			got, err := Open(v.file, id, lim)
+			got, err := Open(enveloped(v.file), id, lim)
 			if err != want { //nolint:errorlint // sentinel returned as is
 				t.Fatalf("got %v, want %v (the vector expects %q)", err, want, v.expect)
 			}

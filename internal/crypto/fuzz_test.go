@@ -115,7 +115,10 @@ func FuzzParseIdentity(f *testing.F) {
 // be one of two things: a refusal that is one of the package's own errors, with
 // no data, or the message that was sealed. Nothing that was not sealed for the
 // identity can be returned as if it were, so a mutation of a good file that is
-// accepted is a failure.
+// accepted is a failure. The refusal must also agree with a model of the header,
+// which is looked at first: fewer than two bytes are not a sealed message, any
+// other pair than 1, 1 is a format that is not known, whatever follows, and with
+// the pair that is known the answer is never "not known".
 func FuzzOpen(f *testing.F) {
 	ids := newTestIdentities(f, 2)
 	plaintext := append([]byte(fakeSecret), patterned(3000)...)
@@ -124,9 +127,11 @@ func FuzzOpen(f *testing.F) {
 	start := payloadOffset(f, multi)
 
 	for _, seed := range [][]byte{
-		sealed, multi, nil, {}, []byte(sealIntro), []byte(fakeSecret),
+		sealed, multi, nil, {}, enveloped([]byte(sealIntro)), []byte(sealIntro), []byte(fakeSecret),
+		{1}, {1, 1}, {1, 2}, {2, 1}, {0, 0}, {255, 255}, append([]byte{2, 1}, sealed[2:]...), append([]byte{1, 2}, sealed[2:]...),
+		mustAgeFile(f, sealed), append([]byte{1, 1}, sealed...), sealed[2:],
 		sealed[:len(sealed)/2], sealed[:len(sealed)-1], append(bytes.Clone(sealed), 0),
-		flipBit(sealed, 5, 1), flipBit(sealed, len(sealed)-1, 7), flipBit(sealed, 100, 3), flipBit(sealed, len(sealed)/2, 0),
+		flipBit(sealed, 0, 0), flipBit(sealed, 1, 7), flipBit(sealed, 5, 1), flipBit(sealed, len(sealed)-1, 7), flipBit(sealed, 100, 3), flipBit(sealed, len(sealed)/2, 0),
 		multi[:start+encChunk], multi[:start], flipBit(multi, start+encChunk+5, 4),
 		bytes.Replace(sealed, []byte(hybridStanzaType), []byte("X25519"), 1),
 		[]byte(exportString(f, ids[1])), []byte(strings.Repeat("-> a\n", 50)),
@@ -136,6 +141,15 @@ func FuzzOpen(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		got, err := Open(data, ids[0], testLimits)
+		known := len(data) >= 2 && data[0] == 1 && data[1] == 1
+		switch {
+		case len(data) < 2 && err != ErrNotSealed: //nolint:errorlint // sentinel returned as is
+			t.Fatalf("%d bytes: got %v, want ErrNotSealed", len(data), err)
+		case len(data) >= 2 && !known && err != ErrUnsupportedFormat: //nolint:errorlint // sentinel returned as is
+			t.Fatalf("header %d, %d: got %v, want ErrUnsupportedFormat", data[0], data[1], err)
+		case known && err == ErrUnsupportedFormat: //nolint:errorlint // sentinel returned as is
+			t.Fatal("the header that is known was refused as not known")
+		}
 		if err != nil {
 			requireSealError(t, err)
 			if got != nil {

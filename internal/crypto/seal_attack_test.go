@@ -58,8 +58,10 @@ type region struct {
 	allowed  []error
 }
 
-// sealedRegions describes where the parts of a sealed file are. Damage to the
-// first line is not an age file any more; damage to a recipient stanza reads as
+// sealedRegions describes where the parts of a sealed message are. Damage to the
+// two header bytes makes a format or an algorithm that is not known, whichever
+// bit it is, because there is only one pair that is; damage to the first line of
+// the age file is not an age file any more; damage to a recipient stanza reads as
 // the file being for other keys (or, if the type changed, for a key that is not
 // accepted), because the file does not say who it is for; and damage to the MAC,
 // the nonce or the message is damage.
@@ -67,8 +69,11 @@ func sealedRegions(tb testing.TB, sealed []byte) []region {
 	tb.Helper()
 	h := splitSealed(tb, sealed)
 	stanzaErrors := []error{ErrWrongKey, ErrCorrupt, ErrUnsupportedSealed}
-	regions := []region{{name: "first line", from: 0, to: len(h.intro), allowed: []error{ErrNotSealed}}}
-	off := len(h.intro)
+	regions := []region{
+		{name: "envelope header", from: 0, to: headerLen, allowed: []error{ErrUnsupportedFormat}},
+		{name: "first line", from: headerLen, to: headerLen + len(h.intro), allowed: []error{ErrNotSealed}},
+	}
+	off := headerLen + len(h.intro)
 	for i, s := range h.stanzas {
 		first := bytes.IndexByte(s, '\n') + 1
 		typeEnd := len("-> " + hybridStanzaType + " ")
@@ -408,7 +413,7 @@ func TestOpenRefusesFilesThatAreAlsoMeantForOtherKinds(t *testing.T) {
 					t.Fatal("the age library opened the test file to something else")
 				}
 
-				requireRefused(t, file.Bytes(), id, ErrUnsupportedSealed)
+				requireRefused(t, enveloped(file.Bytes()), id, ErrUnsupportedSealed)
 			})
 		}
 	}
@@ -425,7 +430,7 @@ func TestOpenRefusesFilesThatAreAlsoMeantForOtherKinds(t *testing.T) {
 		if err := w.Close(); err != nil {
 			t.Fatal(err)
 		}
-		requireRefused(t, file.Bytes(), id, ErrUnsupportedSealed)
+		requireRefused(t, enveloped(file.Bytes()), id, ErrUnsupportedSealed)
 	})
 }
 
@@ -438,16 +443,22 @@ func mustReadAll(tb testing.TB, r io.Reader) []byte {
 	return b
 }
 
-// The files are ordinary age files, so the age library opens what Seal writes,
-// and Open opens what the library writes for hybrid recipients, without the age
-// tool or the network. interop_test.go does the same with the command line tool.
+// What is inside a sealed message is an ordinary age file, so the age library
+// opens what AgeFile takes out of what Seal writes, and Open opens what the
+// library writes for hybrid recipients once it has its header, without the age
+// tool or the network. interop_seal_test.go does the same with the command line
+// tool.
 func TestFilesAreOrdinaryAgeFiles(t *testing.T) {
 	ids := newTestIdentities(t, 2)
 	plaintext := patterned(chunkSize + 17)
 
 	sealed := mustSeal(t, plaintext, recipientsOf(ids...)...)
+	inside, err := AgeFile(sealed)
+	if err != nil {
+		t.Fatalf("AgeFile: %v", err)
+	}
 	for i, id := range ids {
-		r, err := age.Decrypt(bytes.NewReader(sealed), id.key.Load())
+		r, err := age.Decrypt(bytes.NewReader(inside), id.key.Load())
 		if err != nil {
 			t.Fatalf("the age library cannot open recipient %d's file: %v", i, err)
 		}
@@ -468,7 +479,7 @@ func TestFilesAreOrdinaryAgeFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, id := range ids {
-		if got := mustOpen(t, file.Bytes(), id); !bytes.Equal(got, plaintext) {
+		if got := mustOpen(t, enveloped(file.Bytes()), id); !bytes.Equal(got, plaintext) {
 			t.Fatalf("Open read recipient %d's age file as different data", i)
 		}
 	}

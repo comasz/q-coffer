@@ -188,8 +188,12 @@ func TestSealWritesOneHybridStanzaPerDistinctRecipient(t *testing.T) {
 					t.Fatalf("a recipient stanza of type %q", typ)
 				}
 			}
-			if !strings.HasPrefix(string(sealed), sealIntro) {
-				t.Fatal("the file does not start like an age file")
+			// The two header bytes, as the spec writes them, then an age file.
+			if sealed[0] != 1 || sealed[1] != 1 {
+				t.Fatalf("the message starts with %d, %d and not with the header 1, 1", sealed[0], sealed[1])
+			}
+			if !strings.HasPrefix(string(sealed[2:]), sealIntro) {
+				t.Fatal("what follows the header does not start like an age file")
 			}
 		})
 	}
@@ -204,7 +208,7 @@ func TestSealWritesOneHybridStanzaPerDistinctRecipient(t *testing.T) {
 	if _, err := age.Encrypt(&out, target); err != nil {
 		t.Fatal(err)
 	}
-	if got := stanzaTypes(t, out.Bytes()); !slices.Equal(got, []string{hybridStanzaType}) {
+	if got := stanzaTypes(t, enveloped(out.Bytes())); !slices.Equal(got, []string{hybridStanzaType}) {
 		t.Fatalf("the age library writes %v for a hybrid recipient", got)
 	}
 }
@@ -333,23 +337,28 @@ func TestOpenRefusals(t *testing.T) {
 		lim    Limits
 		want   error
 	}{
-		"a nil identity":              {sealed, nil, testLimits, ErrNoKey},
-		"an identity that is empty":   {sealed, new(Identity), testLimits, ErrNoKey},
-		"a destroyed identity":        {sealed, destroyed, testLimits, ErrNoKey},
-		"limits that are not set":     {sealed, ids[0], Limits{}, ErrBadLimits},
-		"a key that is not listed":    {sealed, ids[2], testLimits, ErrWrongKey},
-		"nothing at all":              {nil, ids[0], testLimits, ErrNotSealed},
-		"an empty slice":              {[]byte{}, ids[0], testLimits, ErrNotSealed},
-		"the message, not sealed":     {[]byte(fakeSecret), ids[0], testLimits, ErrNotSealed},
-		"only the first line":         {[]byte(sealIntro), ids[0], testLimits, ErrCorrupt},
-		"a message of limit + 1":      {sealed, ids[0], small, ErrTooLarge},
-		"two recipients, limit one":   {mustSeal(t, nil, recipientsOf(ids[:2]...)...), ids[0], Limits{MaxPlaintext: 200, MaxRecipients: 1}, ErrTooManyRecipients},
-		"three recipients, limit two": {mustSeal(t, nil, recipientsOf(ids...)...), ids[0], Limits{MaxPlaintext: 5, MaxRecipients: 2}, ErrTooManyRecipients},
-		"over the size bound for one": {mustSeal(t, nil, recipientsOf(ids[:2]...)...), ids[0], Limits{MaxPlaintext: 5, MaxRecipients: 1}, ErrTooLarge},
-		"armored text":                {[]byte("-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCg==\n-----END AGE ENCRYPTED FILE-----\n"), ids[0], testLimits, ErrNotSealed},
-		"a private key by mistake":    {[]byte(exportString(t, ids[0])), ids[0], testLimits, ErrNotSealed},
-		"a public key by mistake":     {[]byte(ids[0].Recipient().String()), ids[0], testLimits, ErrNotSealed},
-		"a file that is much too big": {append([]byte(sealIntro), make([]byte, int(small.maxSealedSize()))...), ids[0], small, ErrTooLarge},
+		"a nil identity":                              {sealed, nil, testLimits, ErrNoKey},
+		"an identity that is empty":                   {sealed, new(Identity), testLimits, ErrNoKey},
+		"a destroyed identity":                        {sealed, destroyed, testLimits, ErrNoKey},
+		"limits that are not set":                     {sealed, ids[0], Limits{}, ErrBadLimits},
+		"a key that is not listed":                    {sealed, ids[2], testLimits, ErrWrongKey},
+		"nothing at all":                              {nil, ids[0], testLimits, ErrNotSealed},
+		"an empty slice":                              {[]byte{}, ids[0], testLimits, ErrNotSealed},
+		"the message, not sealed":                     {[]byte(fakeSecret), ids[0], testLimits, ErrUnsupportedFormat},
+		"only the first line":                         {enveloped([]byte(sealIntro)), ids[0], testLimits, ErrCorrupt},
+		"only the header":                             {[]byte{1, 1}, ids[0], testLimits, ErrNotSealed},
+		"one byte":                                    {[]byte{1}, ids[0], testLimits, ErrNotSealed},
+		"the header and then the message":             {append([]byte{1, 1}, fakeSecret...), ids[0], testLimits, ErrNotSealed},
+		"an age file without the header":              {mustAgeFile(t, sealed), ids[0], testLimits, ErrUnsupportedFormat},
+		"a message of limit + 1":                      {sealed, ids[0], small, ErrTooLarge},
+		"two recipients, limit one":                   {mustSeal(t, nil, recipientsOf(ids[:2]...)...), ids[0], Limits{MaxPlaintext: 200, MaxRecipients: 1}, ErrTooManyRecipients},
+		"three recipients, limit two":                 {mustSeal(t, nil, recipientsOf(ids...)...), ids[0], Limits{MaxPlaintext: 5, MaxRecipients: 2}, ErrTooManyRecipients},
+		"over the size bound for one":                 {mustSeal(t, nil, recipientsOf(ids[:2]...)...), ids[0], Limits{MaxPlaintext: 5, MaxRecipients: 1}, ErrTooLarge},
+		"armored text":                                {[]byte("-----BEGIN AGE ENCRYPTED FILE-----\nYWdlLWVuY3J5cHRpb24ub3JnL3YxCg==\n-----END AGE ENCRYPTED FILE-----\n"), ids[0], testLimits, ErrUnsupportedFormat},
+		"a private key by mistake":                    {[]byte(exportString(t, ids[0])), ids[0], testLimits, ErrUnsupportedFormat},
+		"a public key by mistake":                     {[]byte(ids[0].Recipient().String()), ids[0], testLimits, ErrUnsupportedFormat},
+		"a file that is much too big":                 {enveloped(append([]byte(sealIntro), make([]byte, int(small.maxSealedSize()))...)), ids[0], small, ErrTooLarge},
+		"a format that is not known and much too big": {append([]byte{2, 1}, make([]byte, int(small.maxSealedSize()))...), ids[0], small, ErrUnsupportedFormat},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := Open(tc.sealed, tc.id, tc.lim)
@@ -383,13 +392,17 @@ func TestOpenNeverRepeatsWhatItWasGiven(t *testing.T) {
 		"a header, broken": {append([]byte(sealIntro), "-> test-value-not-a-real-secret\n"...), "test-value"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Open(tc.data, id, testLimits)
-			if err == nil {
-				t.Fatal("opened something that is not sealed data")
-			}
-			requireSealError(t, err)
-			if strings.Contains(err.Error(), tc.marker) {
-				t.Fatal("the error repeats part of what was given")
+			// As it is, which the header refuses, and behind a good header, which
+			// lets it reach the age library that does the quoting.
+			for _, data := range [][]byte{tc.data, enveloped(tc.data)} {
+				_, err := Open(data, id, testLimits)
+				if err == nil {
+					t.Fatal("opened something that is not sealed data")
+				}
+				requireSealError(t, err)
+				if strings.Contains(err.Error(), tc.marker) {
+					t.Fatal("the error repeats part of what was given")
+				}
 			}
 		})
 	}
@@ -489,6 +502,7 @@ func TestTheAgeLibraryHoldsAtMostTheRecipientsLimitsAllow(t *testing.T) {
 
 	headerWith := func(stanzas int) []byte {
 		h := one
+		h.envelope = nil // the age library reads the file inside, not the message
 		h.stanzas = slices.Repeat(one.stanzas, stanzas)
 		h.trailing = nil
 		return h.join()

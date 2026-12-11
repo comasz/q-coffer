@@ -39,6 +39,12 @@ const (
 	// algShamirGF256 names Shamir's secret sharing over GF(2^8), the only way
 	// there is to divide a secret. It is the algorithm of shares.
 	algShamirGF256 byte = 1
+
+	// algAgeHybrid names an age v1 file whose recipients are all hybrid
+	// post-quantum ones (ML-KEM-768 with X25519) and whose message is encrypted
+	// with ChaCha20-Poly1305, the only way there is to seal a message. It is the
+	// algorithm of sealed messages.
+	algAgeHybrid byte = 1
 )
 
 // checkHeader checks the two bytes at the start of b: that the format version is
