@@ -14,6 +14,7 @@ import (
 	"log"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -276,8 +277,21 @@ func TestShareErrorsNeverRepeatTheInput(t *testing.T) {
 
 // ---- A share must never reveal itself by accident ----
 
+// recognisableShare returns a share whose values are printable text. Binary
+// values that leak into a log are escaped beyond recognition by the log's
+// encoder, and a check that looks for them would see nothing, so the redaction
+// tests also use a share that a leak would show up in as it is.
+func recognisableShare(tb testing.TB) *Share {
+	tb.Helper()
+	text := []byte("The-values-of-this-share-are-printable-so-a-leak-shows-up-ABC")
+	return forgeShare(tb, mustSplit(tb, patterned(48), 2, 3)[0], func(b []byte) {
+		copy(b[shareHeaderLen:len(b)-1], text)
+		b[len(b)-1] = 'x'
+	})
+}
+
 func TestShareNeverPrintsTheShare(t *testing.T) {
-	s := mustSplit(t, patterned(48), 2, 3)[0]
+	s := recognisableShare(t)
 	part := sharePart(mustExportShare(t, s))
 
 	// What a program that handled a Share by value would print, which go vet would
@@ -339,7 +353,7 @@ func TestShareNeverPrintsTheShare(t *testing.T) {
 }
 
 func TestShareNeverReachesTheLogs(t *testing.T) {
-	s := mustSplit(t, patterned(48), 2, 3)[0]
+	s := recognisableShare(t)
 	part := sharePart(mustExportShare(t, s))
 
 	t.Run("log", func(t *testing.T) {
@@ -377,7 +391,7 @@ func TestShareNeverReachesTheLogs(t *testing.T) {
 }
 
 func TestShareIsRefusedByEncoders(t *testing.T) {
-	s := mustSplit(t, patterned(48), 2, 3)[0]
+	s := recognisableShare(t)
 	part := sharePart(mustExportShare(t, s))
 
 	t.Run("json", func(t *testing.T) {
@@ -427,4 +441,56 @@ func TestShareIsRefusedByEncoders(t *testing.T) {
 			t.Fatal("MarshalText must refuse")
 		}
 	})
+}
+
+// The limits as the crypto spec states them, written as the numbers they are.
+// The tests above use the constants for their borders, so changing a constant
+// would move the border and the test with it: this one cannot be moved that way.
+func TestTheLimitsAreAsTheSpecStatesThem(t *testing.T) {
+	size := func(n int) []byte { return patterned(n) }
+
+	// Secrets of 16 to 1024 bytes are split; 15 is refused as too short, 1025 as
+	// too large.
+	for _, n := range []int{16, 17, 1023, 1024} {
+		if _, err := Split(size(n), 2, 2); err != nil {
+			t.Fatalf("a secret of %d bytes was refused: %v", n, err)
+		}
+	}
+	for n, want := range map[int]error{0: ErrBadSplit, 1: ErrBadSplit, 15: ErrBadSplit, 1025: ErrTooLarge, 2000: ErrTooLarge} {
+		_, err := Split(size(n), 2, 2)
+		requireError(t, fmt.Sprintf("a secret of %d bytes", n), err, want)
+	}
+
+	// Up to 16 shares, of which 2 to 16 are needed.
+	for _, shape := range [][2]int{{2, 2}, {2, 16}, {16, 16}, {3, 16}} {
+		if _, err := Split(size(32), shape[0], shape[1]); err != nil {
+			t.Fatalf("%d of %d was refused: %v", shape[0], shape[1], err)
+		}
+	}
+	for _, shape := range [][2]int{{1, 2}, {0, 0}, {3, 2}, {2, 17}, {17, 17}, {16, 15}} {
+		_, err := Split(size(32), shape[0], shape[1])
+		requireError(t, fmt.Sprintf("%d of %d", shape[0], shape[1]), err, ErrBadSplit)
+	}
+	if _, err := Combine(slices.Repeat([]*Share{nil}, 17)); err != ErrMismatchedShares { //nolint:errorlint // constants
+		t.Fatalf("17 shares: %v", err)
+	}
+
+	// A share is the secret and 22 bytes: 21 of header and one of x.
+	got := mustExportShare(t, mustSplit(t, size(32), 2, 2)[0])
+	if len(got) != 32+22 || shareHeaderLen != 21 || shareSetLen != 16 || algShamirGF256 != 1 {
+		t.Fatalf("a share of a 32-byte secret is %d bytes (header %d, identifier %d, algorithm %d)", len(got), shareHeaderLen, shareSetLen, algShamirGF256)
+	}
+	// And the parser's borders, as numbers: sizes 16 to 1024, thresholds 2 to 16.
+	for _, c := range []struct {
+		threshold byte
+		size      uint16
+		ok        bool
+	}{
+		{2, 16, true}, {16, 1024, true}, {2, 15, false}, {2, 1025, false}, {1, 16, false}, {17, 16, false},
+	} {
+		_, err := ParseShare(buildShare(c.threshold, c.size, int(c.size), 9))
+		if c.ok != (err == nil) {
+			t.Fatalf("threshold %d, size %d: accepted %v, want %v (%v)", c.threshold, c.size, err == nil, c.ok, err)
+		}
+	}
 }

@@ -2,6 +2,7 @@ package crypto
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
@@ -324,6 +325,18 @@ func TestCombineRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A share of the same split that claims a secret one byte longer, with one
+	// more value: it is a share on its own, and not one that fits the others.
+	resized := func() *Share {
+		b := mustExportShare(t, a[1])
+		b = append(b[:len(b)-1], 0x5a, b[len(b)-1])
+		binary.BigEndian.PutUint16(b[headerLen+1:], uint16(len(secret)+1)) //nolint:gosec // 29
+		s, err := ParseShare(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}()
 
 	tests := []struct {
 		name   string
@@ -343,6 +356,7 @@ func TestCombineRefusals(t *testing.T) {
 		{"a share whose threshold changed", []*Share{a[0], otherThreshold}, ErrMismatchedShares},
 		{"shares of different thresholds", []*Share{a[0], triple[1], triple[2]}, ErrMismatchedShares},
 		{"shares of different sizes", []*Share{a[0], longer[1]}, ErrMismatchedShares},
+		{"shares of one split of different sizes", []*Share{a[0], resized}, ErrMismatchedShares},
 		{"a nil share", []*Share{a[0], nil}, ErrNoShare},
 		{"only a nil share", []*Share{nil}, ErrNoShare},
 		{"the zero share", []*Share{a[0], {}}, ErrNoShare},
@@ -662,6 +676,28 @@ func TestSplitNeverHandsOutSharesTheLibraryGotWrong(t *testing.T) {
 	}
 }
 
+// The check that fewer shares than the threshold do not give the secret asks the
+// library to combine fewer shares than it was made for. A library that cannot, or
+// will not, is a library whose answer is not known, so nothing is handed out.
+func TestSplitFailsClosedWhenTheLibraryWillNotCombineFewShares(t *testing.T) {
+	secret := []byte(fakeSecret)
+	genuine := shamirGF256{}
+	for _, threshold := range []int{3, 4, 5} {
+		lib := &fakeLibrary{combine: func(parts [][]byte) ([]byte, error) {
+			if len(parts) < threshold {
+				return nil, errFault
+			}
+			return genuine.Combine(parts)
+		}}
+		got, err := split(lib, secret, threshold, threshold)
+		requireError(t, fmt.Sprintf("threshold %d", threshold), err, ErrSplitFailed)
+		if got != nil {
+			t.Fatal("shares were handed out")
+		}
+		lib.requireErased(t, "a library that will not combine few shares")
+	}
+}
+
 func TestSplitErasesTheLibrarysCopiesWhenItSucceeds(t *testing.T) {
 	secret := []byte(fakeSecret)
 	lib := &fakeLibrary{}
@@ -706,6 +742,13 @@ func TestCombineNeverReturnsWhatTheLibraryGotWrong(t *testing.T) {
 				return nil, errFault
 			}
 			return genuine.Combine(p)
+		}), ErrCombineFailed},
+		{"a good answer with an error at the check", calls(func(n int, p [][]byte) ([]byte, error) {
+			out, err := genuine.Combine(p)
+			if n == 2 {
+				return out, errFault
+			}
+			return out, err
 		}), ErrCombineFailed},
 		{"another answer at the check", calls(func(n int, p [][]byte) ([]byte, error) {
 			out, err := genuine.Combine(p)
