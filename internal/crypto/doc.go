@@ -88,4 +88,28 @@
 // checking, never from the signature or the data it covers. Every error is a
 // constant that says what went wrong in plain language and contains none of the
 // data.
+//
+// # Splitting and combining
+//
+// [Split] divides a secret into [Share] objects, any threshold of which give it
+// back with [Combine], and fewer of which say nothing about it, whatever a
+// computer can try. It is Shamir's secret sharing from OpenBao's SDK, and nothing
+// that divides a secret is written here: 2-of-2 is a threshold of 2 with 2 shares.
+// What is split is a key, 16 to 1024 bytes, into at most 16 shares.
+//
+// A share is a versioned binary object with a strict parser ([ParseShare]): a
+// share that was cut short, has something added, claims a threshold or size that
+// no split makes, or sits at x = 0 (which would hand the secret to whoever wrote
+// it) is refused on its own, and shares of different splits, thresholds or sizes
+// are refused together. Like an [Identity], a Share never turns into text by
+// accident, and [Share.Destroy] really overwrites its bytes.
+//
+// Split tries its own work before it hands it out: the shares must give the
+// secret back, and fewer than the threshold must not. Given more shares than the
+// threshold, Combine makes every extra one lead to the same secret, so a changed
+// share is noticed when there is one to spare. With exactly the threshold number
+// it cannot be: any shares at all lead to some secret, and nothing in a share is
+// authenticated. The caller must therefore check what Combine returns against
+// something it trusts, which for a key is that it parses as one identity with the
+// public key on record.
 package crypto

@@ -12,7 +12,7 @@ How q-coffer encrypts, signs and splits keys. The short version: everything encr
 | Signing grants, requests, audit entries, pairings, break-glass releases and stored secret versions | ML-DSA-65 (FIPS 204), with a context string per purpose | Go `crypto/mldsa` (Go 1.27 or newer) | NIST standard, in the Go standard library. |
 | Transport | TLS 1.3, key exchange `X25519MLKEM768` only | Go `crypto/tls` | Hybrid post-quantum key exchange. Classical-only clients are refused. |
 | Hashing (audit chain, fingerprints) | SHA-512 | Go `crypto/sha512` | Large margin against quantum search. |
-| Splitting break-glass keys | XOR for 2-of-2; Shamir secret sharing over GF(256) for 2-of-3 | A vetted, licence-compatible Shamir implementation (for example OpenBao's, MPL-2.0) | Information-theoretically secure, so unaffected by quantum computers. Never written from scratch. |
+| Splitting break-glass keys | Shamir secret sharing over GF(256), for 2-of-2 and 2-of-3 | `helper/shamir` of OpenBao's SDK (MPL-2.0), as a Go module | Information-theoretically secure, so unaffected by quantum computers. Never written from scratch: not even the 2-of-2 case, which is a threshold of 2 with 2 shares. |
 | Randomness | Operating system CSPRNG | Go `crypto/rand` | `math/rand` is banned outside tests. |
 | Passkey approvals | WebAuthn, user verification required | `github.com/go-webauthn/webauthn` | Phishing-resistant, built into every modern phone, cross-device QR flow included. |
 | TOTP fallback | RFC 6238, 6 digits, 30 seconds | A vetted library such as `github.com/pquerna/otp` | Only if the owner turns it on. Symmetric, so not exposed to quantum attacks, but phishable. |
@@ -142,14 +142,63 @@ A verifying key is also written as text: the unpadded URL-safe base64 of RFC 464
 
 **Memory.** Go cannot erase the copies of a key that the standard library makes, so `Destroy` stops a signing key from being used and releases it, and does not promise that it is gone from memory. Signing and checking never change what they are given.
 
+## Splitting
+
+`Split` divides a secret into shares, and `Combine` puts any threshold of them back together. They are the only way the rest of q-coffer splits a key, and break glass uses them for its own (see [Break-glass key splitting](#break-glass-key-splitting)).
+
+**The scheme.** Shamir's secret sharing over GF(2^8), from the `helper/shamir` package of OpenBao's SDK (MPL-2.0), used as a Go module and not changed. Every byte of the secret has a polynomial of its own, with that byte as its constant term and random coefficients from the operating system's generator, and a share holds the value of each polynomial at one point. Any `threshold` shares fix the polynomials, and fewer fix nothing: every secret is exactly as likely as every other, whatever a computer can try, so quantum computers gain nothing. That does not depend on any assumption, only on the randomness being good. The library does its arithmetic without lookup tables indexed by secret values, which is what HashiCorp's Vault had to fix in CVE-2023-25000, a cache-timing weakness.
+
+Break glass needs two shapes, 2-of-2 and 2-of-3, and both are made by this one scheme: a 2-of-2 split is a threshold of 2 with 2 shares, as secure as splitting with XOR, and q-coffer contains no secret sharing arithmetic of its own to review or to get wrong: what it adds are the checks around the library. The SDK module requires many other modules for its other packages, and the licence check lists every one of them, but only this one package is compiled, and it imports nothing but the standard library.
+
+**Shares and their format.** A share is a versioned binary object, 22 bytes longer than the secret. It starts with the version and the algorithm, like the keys and signatures above, and the algorithm byte is scoped to the kind of object: for a share, 1 means this scheme.
+
+| Field | Size | Meaning |
+| --- | --- | --- |
+| Version | 1 byte | 1 |
+| Algorithm | 1 byte | 1, Shamir's secret sharing over GF(2^8) |
+| Threshold | 1 byte | How many shares give the secret back, 2 to 16 |
+| Size | 2 bytes | How many bytes the secret has, most significant byte first, 16 to 1024 |
+| Split | 16 bytes | A random identifier, the same in every share of one split |
+| Values | the size of the secret | One value for each byte of the secret |
+| x | 1 byte | The share's point, never 0, different in every share |
+
+A reader refuses every version and algorithm it does not know before it looks at anything else. The size must be exactly what is there, so a share that was cut short or has something added is refused on its own. A share at x = 0 is refused: its values would be the secret itself, and the library does not check, so whoever could write one down could choose what `Combine` returns. Like a key, a share never turns into text by accident: printing, logging or encoding one gives a placeholder or an error, and `Export` is the way to get it out.
+
+**Limits.** At least 2 shares must be needed, no more than are made, and at most 16 are made (the scheme allows 255, but the work of combining grows with the square of the number of shares, and break glass splits between two or three holders). The secret is 16 to 1024 bytes: it is a key (an identity is 77 bytes) and never a user's data. These are limits of the format and not settings. The lower limit of 16 bytes is what lets `Split` check its own work without ever failing by chance, as below.
+
+**What `Split` checks before it hands anything out.** All the shares together must give the secret back, and every share must lie on the same polynomial as the others. And fewer than the threshold must not give it back, and no share may be the secret itself: that is how shares look when a library has divided a secret for a lower threshold than was asked for, which would give it away without a word. A fault or a bug that fails either gives an error and no shares. The library's own copies are erased, and so are the copies `Combine` works on.
+
+**What `Combine` checks, and what it cannot.** It refuses too few shares, shares of different splits (a secret that was split again leaves old shares behind, and they never combine with new ones), shares of different thresholds or sizes, a share given twice, and a share that is empty or was destroyed. If more shares than the threshold are given, the secret is recovered from the first threshold of them and every other share must lead to the same secret, so a changed share is noticed when there is one to spare.
+
+With exactly the threshold number nothing can be checked: any set of that many shares leads to some secret, so a share whose values were changed gives a wrong secret and no error. Nothing in a share says otherwise, and nothing could without a share alone saying something about the secret. The threshold and the identifier are not authenticated either: they catch mistakes, not a person who means harm, and a person who holds every share can make them say anything. **The caller therefore checks what `Combine` returns against something it already trusts.** For a break-glass key that is the identity itself: the text must parse as one identity, its public key must be the one on record, and it must open what it was meant to open. A wrong share fails the first of those: the text of an identity ends in a checksum, which notices a change to one character for certain and a larger change with all but a one-in-a-billion chance.
+
+**Errors.** As with sealing and signing, they are constants written for the owner, and none contains the secret or a share.
+
+| Error | Meaning | What a caller does |
+| --- | --- | --- |
+| Cannot split this way | The secret is shorter than 16 bytes or the numbers of shares make no sense. | A bug in the program, not in the data. |
+| Too large | The secret is over 1024 bytes. | Refuse. |
+| Not a share | It is empty, cut short, has something added, or has a threshold, size or x that no share has. | Refuse. Try another copy. |
+| A format or algorithm this version does not know | The version or algorithm bytes are not 1 and 1. | Refuse, and update q-coffer. |
+| No share | The share is nil or was destroyed. | Fetch the share again. |
+| More shares are needed | Fewer shares than the threshold. | Ask for another share. |
+| Shares do not belong together | Different splits, thresholds or sizes. | Use the shares of one split. After a split was made again, the old ones are stale. |
+| A share was given twice | The same x twice. | Ask for another share. |
+| Shares do not agree | More than the threshold were given and they do not lead to one secret. | An integrity alarm: a share was changed or damaged. Nothing says which. |
+| Could not split, could not combine | A fault that should not happen. | Report it. |
+
+**Memory.** The bytes of a share are the package's own, so `Share.Destroy` really overwrites them. Go cannot erase every copy the standard library and the library make while they work, so wiping the rest is best effort, and the caller erases the secret that `Combine` returns when it is done with it.
+
+**Known answers.** The tests keep one split that `Split` made and read it back, so that shares stored by one version are read by every later one, and they write shares byte by byte from the layout above, with values taken from products FIPS 197 prints for the AES field (which is the field the library works in), so no code of q-coffer or of the library had a part in making them. They also pin what the library does not do, so that a version that changes it is noticed: it does not know the threshold, a changed share or a share at x = 0.
+
 ## Break-glass key splitting
 
-The break-glass identity's secret seed is split as soon as it is created, and the whole seed is wiped:
+The break-glass identity's secret key is split as soon as it is created, and the whole key is wiped. Both shapes below use `Split` and `Combine` (see [Splitting](#splitting)):
 
 - **2-of-2 (default):** share **D** is encrypted to the owner identity and stored on the vault. Share **S** is held by the vault server and released only after a fresh passkey approval. Neither share alone reveals anything.
-- **2-of-3 (with a second approver):** Shamir shares for the owner (D), the server (S, released after the owner's passkey approval) and the second approver (encrypted to their identity, released after their own passkey approval). Two approvals are needed.
+- **2-of-3 (with a second approver):** a threshold of 2 with three shares, for the owner (D), the server (S, released after the owner's passkey approval) and the second approver (encrypted to their identity, released after their own passkey approval). Two approvals are needed.
 
-When an approval succeeds, the server encrypts share S to a fresh one-time age identity made by the requesting device for this request. The device combines the shares, decrypts the item, shows it, and wipes the combined seed. The recovery identity can always open break-glass items directly. That is what the recovery kit is for, and why it must be stored offline.
+When an approval succeeds, the server encrypts share S to a fresh one-time age identity made by the requesting device for this request. The device combines the shares and **checks the result before it uses it**: the text must be one identity, whose public key is the one on record for the item. Then it decrypts the item, shows it, and wipes the combined key. A server that sent a wrong share, or a share of an old split, is found out by that check and can do no more than refuse to help. The recovery identity can always open break-glass items directly. That is what the recovery kit is for, and why it must be stored offline.
 
 ## Request signing (no bearer tokens for agents)
 
