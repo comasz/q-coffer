@@ -36,10 +36,6 @@ import (
 // They are there to catch mistakes (shares of another split, too few shares), not
 // to stop a person who means harm.
 const (
-	// algShamirGF256 names Shamir's secret sharing over GF(2^8), the only way
-	// there is to divide a secret.
-	algShamirGF256 byte = 1
-
 	// shareSetLen is the length of the random identifier that every share of one
 	// split carries, so that shares of different splits are told apart. 128 random
 	// bits mean that two splits never have the same one.
@@ -132,14 +128,11 @@ func (p shareParts) x() byte { return p.body[len(p.body)-1] }
 // readShare takes a share apart and checks everything that can be checked about
 // it on its own. It does not copy.
 func readShare(b []byte) (shareParts, error) {
-	if len(b) < headerLen {
-		return shareParts{}, ErrMalformedShare
-	}
 	// The header comes first, so that a share a newer q-coffer wrote, which may
 	// well have another size, is reported as one that is not known and not as
 	// damaged.
-	if b[0] != formatV1 || b[1] != algShamirGF256 {
-		return shareParts{}, ErrUnsupportedFormat
+	if err := checkHeader(b, algShamirGF256, ErrMalformedShare); err != nil {
+		return shareParts{}, err
 	}
 	if len(b) < shareHeaderLen+shareTagLen {
 		return shareParts{}, ErrMalformedShare
