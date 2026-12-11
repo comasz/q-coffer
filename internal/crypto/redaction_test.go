@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -32,6 +33,7 @@ func TestIdentityNeverPrintsTheKey(t *testing.T) {
 	values := map[string]any{
 		"pointer":                    id,
 		"in an interface":            any(id),
+		"by value":                   reflect.ValueOf(id).Elem().Interface(), // as a program that go vet would stop from writing it
 		"in a slice":                 []*Identity{id},
 		"in a map":                   map[string]*Identity{"owner": id},
 		"in a struct (exported)":     struct{ ID *Identity }{id},
@@ -215,6 +217,19 @@ func assertNoSeedPart(tb testing.TB, what, text string, exported []byte) {
 	}
 }
 
+// recognisableSigningKey returns a signing key whose seed is printable text. A
+// seed of random bytes that leaks into a log is escaped by the log's encoder
+// beyond what a check can find, so the logging and encoding tests use a seed that
+// a leak would show as it is. Any 32 bytes but zeros are a valid seed.
+func recognisableSigningKey(tb testing.TB) *SigningKey {
+	tb.Helper()
+	key, err := ParseSigningKey(append([]byte{formatV1, algMLDSA65}, "0123456789abcdefghijklmnopqrstuv"...))
+	if err != nil {
+		tb.Fatal(err)
+	}
+	return key
+}
+
 func TestSigningKeyNeverPrintsTheKey(t *testing.T) {
 	key := newTestSigningKey(t)
 	exported := mustExport(t, key)
@@ -222,6 +237,7 @@ func TestSigningKeyNeverPrintsTheKey(t *testing.T) {
 	values := map[string]any{
 		"pointer":                    key,
 		"in an interface":            any(key),
+		"by value":                   reflect.ValueOf(key).Elem().Interface(), // as a program that go vet would stop from writing it
 		"in a slice":                 []*SigningKey{key},
 		"in a map":                   map[string]*SigningKey{"owner": key},
 		"in a struct (exported)":     struct{ Key *SigningKey }{key},
@@ -286,7 +302,7 @@ func (r *recordingTB) Fatalf(string, ...any) {
 }
 
 func TestSigningKeyNeverReachesTheLogs(t *testing.T) {
-	key := newTestSigningKey(t)
+	key := recognisableSigningKey(t)
 	exported := mustExport(t, key)
 
 	t.Run("log", func(t *testing.T) {
@@ -324,7 +340,7 @@ func TestSigningKeyNeverReachesTheLogs(t *testing.T) {
 }
 
 func TestSigningKeyIsRefusedByEncoders(t *testing.T) {
-	key := newTestSigningKey(t)
+	key := recognisableSigningKey(t)
 	exported := mustExport(t, key)
 
 	t.Run("json", func(t *testing.T) {
