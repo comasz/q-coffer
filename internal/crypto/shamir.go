@@ -6,6 +6,10 @@ import (
 	"github.com/openbao/openbao/sdk/v2/helper/shamir"
 )
 
+// shareTagLen is how much longer each of the library's shares is than the secret
+// it divides: the one byte of x coordinate at the end.
+const shareTagLen = shamir.ShareOverhead
+
 // sharer is the secret sharing library as the rest of this package uses it. It
 // has two methods, with the library's own signatures, so that [Split] and
 // [Combine] can be tested against a library that misbehaves, in the way sign

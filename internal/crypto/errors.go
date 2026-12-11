@@ -118,3 +118,46 @@ var (
 	// when it was tried before being handed over.
 	ErrSignFailed = errors.New("the data could not be signed")
 )
+
+// Errors returned by Split, Combine and the share parser. Like the ones above
+// they are constants, so none of them can contain the secret or a share, and
+// they are written for the owner.
+var (
+	// ErrBadSplit means Split was asked for something it does not do: a secret
+	// shorter than any key, or a number of shares that makes no sense. It is a
+	// mistake in the program that asked, never a problem with the data.
+	ErrBadSplit = errors.New("the secret cannot be split this way: it must be at least 16 bytes long, at least 2 shares must be needed to recover it, no more than are made, and at most 16 may be made; this is a mistake in the program that asked, not in your data")
+
+	// ErrMalformedShare means the data is not a q-coffer share: it is empty, cut
+	// short, too long or damaged.
+	ErrMalformedShare = errors.New("this is not a q-coffer share: it is empty, cut short, too long or damaged; if it came from a backup, try another copy")
+
+	// ErrNoShare means a share is empty or was destroyed.
+	ErrNoShare = errors.New("there is no share here: it is empty, or it was destroyed")
+
+	// ErrNotEnoughShares means fewer shares were given than the secret needs.
+	ErrNotEnoughShares = errors.New("more shares are needed to recover the secret than were given")
+
+	// ErrMismatchedShares means the shares do not belong together: they are from
+	// different splits (a secret that was split again leaves old shares behind),
+	// or their sizes or thresholds differ.
+	ErrMismatchedShares = errors.New("these shares do not belong together: they come from different splits, or their sizes differ")
+
+	// ErrDuplicateShare means one share was given more than once. A share counts
+	// once, however often it is handed over.
+	ErrDuplicateShare = errors.New("the same share was given more than once; each share counts only once")
+
+	// ErrInconsistentShares means that more shares than needed were given and
+	// they do not all lead to the same secret, so at least one was changed or
+	// damaged. Nothing says which.
+	ErrInconsistentShares = errors.New("the shares do not agree with each other: at least one of them was changed or damaged, so nothing was recovered")
+
+	// ErrSplitFailed means splitting failed for a reason that should not happen,
+	// and nothing was made. This includes shares that did not give the secret back
+	// when they were tried before being handed over.
+	ErrSplitFailed = errors.New("the secret could not be split")
+
+	// ErrCombineFailed means combining failed for a reason that should not
+	// happen, and nothing was recovered.
+	ErrCombineFailed = errors.New("the shares could not be combined")
+)

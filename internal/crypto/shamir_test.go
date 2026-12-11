@@ -32,15 +32,6 @@ func subsets(n, k int, f func(chosen []int)) {
 	walk(0)
 }
 
-// pick returns the shares at the given places.
-func pick(all [][]byte, places []int) [][]byte {
-	out := make([][]byte, len(places))
-	for i, p := range places {
-		out[i] = all[p]
-	}
-	return out
-}
-
 func TestLibrarySplitAndCombineEveryShape(t *testing.T) {
 	var lib shamirGF256
 	secrets := map[string][]byte{
@@ -81,7 +72,7 @@ func TestLibrarySplitAndCombineEveryShape(t *testing.T) {
 					continue // the shapes with 16 shares would be thousands of choices
 				}
 				subsets(shape.parts, k, func(chosen []int) {
-					got, err := lib.Combine(pick(shares, chosen))
+					got, err := lib.Combine(at(shares, chosen))
 					if err != nil || !bytes.Equal(got, secret) {
 						t.Fatalf("%d-of-%d, %s: shares %v gave %v, %v", shape.threshold, shape.parts, name, chosen, got, err)
 					}
@@ -158,7 +149,7 @@ func TestLibraryAgreesWithTheFieldFIPS197Prints(t *testing.T) {
 		shares := fipsShares(secret)
 		for k := 2; k <= len(shares); k++ {
 			subsets(len(shares), k, func(chosen []int) {
-				got, err := lib.Combine(pick(shares, chosen))
+				got, err := lib.Combine(at(shares, chosen))
 				if err != nil || !bytes.Equal(got, secret) {
 					t.Fatalf("the shares at %v gave %x, %v, want %x", chosen, got, err, secret)
 				}
