@@ -13,7 +13,8 @@ import (
 // panic, a refusal is always one of the constant errors (so it cannot repeat the
 // input), and anything accepted is a hybrid recipient in canonical form.
 func FuzzParseRecipient(f *testing.F) {
-	valid := newTestIdentity(f).Recipient().String()
+	newTestRecipient := newTestIdentity(f).Recipient()
+	valid := newTestRecipient.String()
 	classicRecipient, classicIdentity := classicKeys(f)
 	secret := exportString(f, newTestIdentity(f))
 
@@ -28,6 +29,18 @@ func FuzzParseRecipient(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, s string) {
 		r, err := ParseRecipient(s)
+
+		// The decoder behind JSON and TOML is the same parser: the same answer, and
+		// a value that a refusal leaves as it was.
+		var viaText Recipient
+		kept := newTestRecipient
+		if errText := viaText.UnmarshalText([]byte(s)); errText != err || viaText != r { //nolint:errorlint // sentinel returned as is
+			t.Fatalf("UnmarshalText and ParseRecipient disagree: %v and %v", errText, err)
+		}
+		if errText := kept.UnmarshalText([]byte(s)); err != nil && (errText != err || kept != newTestRecipient) { //nolint:errorlint // sentinel returned as is
+			t.Fatal("a refused UnmarshalText changed the value")
+		}
+
 		if err != nil {
 			requireKnownError(t, err)
 			if !r.IsZero() {
@@ -159,6 +172,67 @@ func FuzzOpen(f *testing.F) {
 		}
 		if !bytes.Equal(got, plaintext) && !bytes.Equal(got, patterned(2*chunkSize+77)) {
 			t.Fatalf("accepted data that opens to something that was never sealed (%d bytes)", len(got))
+		}
+	})
+}
+
+// FuzzAgeFile feeds AgeFile any bytes at all. It must never panic, and its answer
+// must agree with a model that is only the header and the first line: fewer than
+// two bytes are not a sealed message, any other pair than 1, 1 is a format that is
+// not known, and after the right pair the data must start like an age file. What
+// it accepts is exactly what follows the header, in memory of its own, and the
+// header put back in front of it gives the input again.
+func FuzzAgeFile(f *testing.F) {
+	id := newTestIdentity(f)
+	sealed := mustSeal(f, []byte(fakeSecret), id.Recipient())
+
+	for _, seed := range [][]byte{
+		sealed, sealed[2:], nil, {}, {1}, {1, 1}, {1, 2}, {2, 1}, {255, 255}, enveloped([]byte(sealIntro)),
+		enveloped([]byte(sealIntro[:len(sealIntro)-1])), []byte(sealIntro), []byte(fakeSecret),
+		append([]byte{1, 1}, sealed...), sealed[:len(sealed)/2], flipBit(sealed, 0, 0), flipBit(sealed, 1, 3), flipBit(sealed, 2, 0),
+		bytes.Replace(sealed, []byte(hybridStanzaType), []byte("X25519"), 1),
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		before := bytes.Clone(data)
+		got, err := AgeFile(data)
+		if !bytes.Equal(data, before) {
+			t.Fatal("AgeFile changed what it was given")
+		}
+
+		var want error
+		switch {
+		case len(data) < 2:
+			want = ErrNotSealed
+		case data[0] != 1 || data[1] != 1:
+			want = ErrUnsupportedFormat
+		case !strings.HasPrefix(string(data[2:]), sealIntro):
+			want = ErrNotSealed
+		}
+		if err != want { //nolint:errorlint // sentinel returned as is
+			t.Fatalf("got %v, the model says %v", err, want)
+		}
+		// Open looks at more than AgeFile does, so it never accepts what AgeFile
+		// refuses.
+		if _, openErr := Open(data, id, testLimits); openErr == nil && err != nil {
+			t.Fatal("Open opened something that AgeFile refused")
+		}
+		if err != nil {
+			requireSealError(t, err)
+			if got != nil {
+				t.Fatal("data was returned although AgeFile refused")
+			}
+			return
+		}
+
+		if !bytes.Equal(got, data[2:]) || !bytes.Equal(enveloped(got), data) {
+			t.Fatal("what AgeFile returned is not what follows the header")
+		}
+		clear(got)
+		if !bytes.Equal(data, before) {
+			t.Fatal("the result of AgeFile shares memory with its input")
 		}
 	})
 }
@@ -329,6 +403,18 @@ func FuzzParseVerifyingKeyText(f *testing.F) {
 
 	f.Fuzz(func(t *testing.T, s string) {
 		got, err := ParseVerifyingKeyText(s)
+
+		// The decoder behind JSON and TOML is the same parser: the same answer, and
+		// a value that a refusal leaves as it was.
+		var viaText VerifyingKey
+		kept := key.VerifyingKey()
+		if errText := viaText.UnmarshalText([]byte(s)); errText != err || viaText != got { //nolint:errorlint // sentinel returned as is
+			t.Fatalf("UnmarshalText and ParseVerifyingKeyText disagree: %v and %v", errText, err)
+		}
+		if errText := kept.UnmarshalText([]byte(s)); err != nil && (errText != err || kept != key.VerifyingKey()) { //nolint:errorlint // sentinel returned as is
+			t.Fatal("a refused UnmarshalText changed the value")
+		}
+
 		if err != nil {
 			requireSignError(t, err)
 			if !got.IsZero() {
