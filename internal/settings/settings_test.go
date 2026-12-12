@@ -57,6 +57,7 @@ func TestParseRefusals(t *testing.T) {
 		"zero expiry":        "[grants]\ndefault_expiry = \"0s\"\n",
 		"max below default":  "[grants]\nmax_expiry = \"1h\"\n",
 		"short nonce":        "[requests]\nnonce_ttl = \"60s\"\n",
+		"no busy timeout":    "[store]\nbusy_timeout = \"0s\"\n",
 		"zero limit":         "[limits]\nmax_secret_bytes = 0\n",
 		"too many seals":     "[limits]\nmax_recipients = 1025\n",
 		"short code":         "[pairing]\ncode_digits = 4\n",
