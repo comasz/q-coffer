@@ -52,6 +52,7 @@ type Settings struct {
 	Pairing    Pairing    `toml:"pairing"`
 	Requests   Requests   `toml:"requests"`
 	Limits     Limits     `toml:"limits"`
+	Store      Store      `toml:"store"`
 	BreakGlass BreakGlass `toml:"break_glass"`
 	Hints      []Hint     `toml:"format_hints"`
 }
@@ -97,6 +98,13 @@ type Limits struct {
 	MaxRecipients    int `toml:"max_recipients"`
 }
 
+// Store controls how the vault database is opened.
+type Store struct {
+	// BusyTimeout is how long a database call waits for a lock held by another
+	// connection before it gives up with a "database is busy" error.
+	BusyTimeout Duration `toml:"busy_timeout"`
+}
+
 // BreakGlass holds the defaults for break-glass items.
 type BreakGlass struct {
 	ShowFor       Duration `toml:"show_for"`
@@ -125,6 +133,7 @@ func Default() Settings {
 			MaxRequestBytes:  1 << 20,
 			MaxRecipients:    32,
 		},
+		Store: Store{BusyTimeout: Duration(5 * time.Second)},
 		BreakGlass: BreakGlass{
 			ShowFor:       Duration(time.Minute),
 			WaitingPeriod: 0,
@@ -212,6 +221,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Requests.NonceTTL < s.Requests.MaxClockSkew*2 {
 		return errors.New("requests.nonce_ttl must be at least twice requests.max_clock_skew, or a request could be replayed")
+	}
+	if s.Store.BusyTimeout <= 0 {
+		return errors.New("store.busy_timeout must be longer than zero")
 	}
 	for name, v := range map[string]int{
 		"limits.max_secret_bytes":         s.Limits.MaxSecretBytes,

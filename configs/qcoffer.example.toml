@@ -32,6 +32,10 @@ max_metadata_bytes = 16384
 max_request_bytes = 1048576
 max_recipients = 32
 
+[store]
+# How long a database call waits for a lock before it fails with "database is busy".
+busy_timeout = '5s'
+
 [break_glass]
 # How long a revealed break-glass value stays on screen.
 show_for = '1m0s'

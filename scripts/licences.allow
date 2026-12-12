@@ -122,3 +122,31 @@ google.golang.org/genproto/googleapis/api Apache-2.0
 google.golang.org/genproto/googleapis/rpc Apache-2.0
 google.golang.org/grpc Apache-2.0
 google.golang.org/protobuf BSD-3-Clause
+# The pure Go SQLite driver (internal/store) and what it compiles in. SQLite
+# itself is in the public domain, translated to Go; sqlite-vec (MIT) and the
+# Go file system bridge are only linked if their packages are imported, and
+# q-coffer imports neither. The licence checker also flags two GNU texts that are
+# not part of any build: the MPL-2.0 text names the GNU licences as Secondary
+# Licenses (as it does for every MPL module), and libc keeps the crlibm test
+# suite's COPYING (LGPL) under testdata/, which is never compiled.
+modernc.org/sqlite BSD-3-Clause  # also public domain (SQLite) and MIT (sqlite-vec) parts
+modernc.org/libc BSD-3-Clause  # also MIT (musl) and BSD parts
+modernc.org/mathutil BSD-3-Clause
+modernc.org/memory BSD-3-Clause
+github.com/dustin/go-humanize MIT
+github.com/ncruces/go-strftime MIT
+github.com/remyoudompheng/bigfft BSD-3-Clause
+# In the module graph only for the code generator that translated SQLite and libc
+# to Go; none of these is compiled into q-coffer, not even into a test.
+modernc.org/cc/v4 BSD-3-Clause
+modernc.org/ccgo/v4 BSD-3-Clause
+modernc.org/fileutil BSD-3-Clause
+modernc.org/gc/v2 BSD-3-Clause
+modernc.org/gc/v3 BSD-3-Clause
+modernc.org/goabi0 BSD-3-Clause
+modernc.org/opt BSD-3-Clause
+modernc.org/sortutil BSD-3-Clause
+modernc.org/strutil BSD-3-Clause
+modernc.org/token BSD-3-Clause
+golang.org/x/mod BSD-3-Clause
+github.com/google/pprof Apache-2.0  # also BSD-3-Clause parts

@@ -64,6 +64,24 @@ Secret values are never accepted as command-line arguments, because they would e
 
 The server stores the same thing in both modes: ciphertext only.
 
+## The vault database
+
+The vault keeps everything in one SQLite file, written by the pure Go driver `modernc.org/sqlite`. The file is created with mode 0600 in a folder with mode 0700, and a file with looser permissions is tightened when it is opened. Next to it SQLite keeps a `-wal` and a `-shm` file (write-ahead logging, so reading is not blocked by writing); they hold the same data and get the same mode, so back up the three together or only after the vault has stopped. Deleted ciphertext is overwritten, and a finished write is flushed to disk before it is reported.
+
+**What the file can hold.** Every table is declared `STRICT` and every column is an integer or a blob. There is no text column, so there is nowhere to write a name, a note or a value in the clear: those arrive sealed (see [01-crypto-spec.md](01-crypto-spec.md#sealed-messages)) and are stored as blobs. The tests read the live schema and fail if any other column type, any view or any trigger appears, and they list every column by hand so that a new one is a decision, not an accident. The tables today:
+
+| Table | Holds |
+| --- | --- |
+| `items` | An opaque random id and a creation time. The name of an item is in its sealed metadata, not here. |
+| `item_versions` | The sealed value and the sealed metadata of each version of an item. Rotating adds a row; old versions stay. |
+| `public_keys` | Public keys only: an ML-DSA-65 verifying key and/or an age recipient, with a kind (owner, recovery, break glass, agent, device). A key can be stored once, so it cannot hold two roles. |
+
+Public keys are parsed again whenever they are read, so a row that holds anything but a valid public key (a private key, a classic age recipient, a cut-off key) is reported as damaged and never returned.
+
+**What the server learns from the file.** The random ids, when each record was made, how many versions an item has, the size of every sealed blob and how many keys there are. Nothing else: names, notes and values are inside the blobs.
+
+**Upgrades.** The schema changes only through numbered migration files, each applied in one transaction together with the new version number, so the file is always at a whole version. A file that q-coffer did not create (checked with SQLite's `application_id`) is refused and left as it was found, and so is a vault written by a newer q-coffer: update q-coffer instead of opening it with an older one. The busy timeout, how long a call waits for a lock, is the setting `store.busy_timeout`.
+
 ## Adding another device
 
 Settings → **Add a device** shows a QR code. Scanning it from the new device starts a pairing that the owner approves with a passkey. The owner identity is sent to the new device encrypted to a one-time key that device created.
