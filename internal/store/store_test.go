@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -350,5 +351,137 @@ func TestPublicKeyTypesCannotHoldPrivateKeys(t *testing.T) {
 	defer clear(raw)
 	if _, err := crypto.ParseVerifyingKey(raw); err == nil {
 		t.Fatal("a signing key was accepted as a verifying key")
+	}
+}
+
+// holdRead keeps a read transaction open on the file, which stops another
+// connection from changing the journal mode, until release is called.
+func holdRead(t *testing.T, path string) (release func()) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := tx.QueryRow("SELECT count(*) FROM items").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return func() { _ = tx.Rollback(); _ = db.Close() }
+}
+
+// While another connection reads, switching to write-ahead logging has to wait
+// (SQLite's own busy handler does the waiting here). enableWAL must succeed once
+// the other connection lets go, give up after the timeout, and stop when the
+// context does. The "answered busy at once" case is covered by TestIsBusy and
+// by the concurrent open above.
+func TestEnableWALWaitsForOtherConnectionsUntilTheTimeout(t *testing.T) {
+	ctx := context.Background()
+	all, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	newRollbackJournalStore := func(t *testing.T) (*Store, string) {
+		path := filepath.Join(t.TempDir(), "v.db")
+		db := openRaw(t, path)
+		if err := migrate(ctx, db, all); err != nil {
+			t.Fatal(err)
+		}
+		var mode string
+		if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode == "wal" {
+			t.Fatalf("expected a file that is not yet in WAL mode, got %q, %v", mode, err)
+		}
+		return &Store{db: db}, path
+	}
+
+	t.Run("the other connection lets go in time", func(t *testing.T) {
+		s, path := newRollbackJournalStore(t)
+		release := holdRead(t, path)
+		time.AfterFunc(150*time.Millisecond, release)
+		if err := s.enableWAL(ctx, 10*time.Second); err != nil {
+			t.Fatal(err)
+		}
+		var mode string
+		if err := s.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+			t.Fatalf("journal mode %q, %v", mode, err)
+		}
+	})
+
+	t.Run("the other connection never lets go", func(t *testing.T) {
+		s, path := newRollbackJournalStore(t)
+		release := holdRead(t, path)
+		defer release()
+		start := time.Now()
+		err := s.enableWAL(ctx, 300*time.Millisecond)
+		if err == nil {
+			t.Fatal("no error although the file was in use the whole time")
+		}
+		if took := time.Since(start); took < 300*time.Millisecond || took > 10*time.Second {
+			t.Fatalf("gave up after %v, want about the 300ms timeout", took)
+		}
+	})
+
+	t.Run("a cancelled context stops the wait", func(t *testing.T) {
+		s, path := newRollbackJournalStore(t)
+		release := holdRead(t, path)
+		defer release()
+		cctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		if err := s.enableWAL(cctx, time.Minute); err == nil || time.Since(start) > 10*time.Second {
+			t.Fatalf("got %v after %v", err, time.Since(start))
+		}
+	})
+}
+
+// The immediate "busy" answer is what two connections that both hold a read
+// lock and both want to write get from SQLite: waiting would be a deadlock.
+func TestIsBusy(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v.db")
+	open := func() *sql.DB {
+		db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		db.SetMaxOpenConns(1)
+		t.Cleanup(func() { _ = db.Close() })
+		return db
+	}
+	a, b := open(), open()
+	if _, err := a.Exec("CREATE TABLE t (x INTEGER) STRICT"); err != nil {
+		t.Fatal(err)
+	}
+	ta, err := a.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ta.Rollback() }()
+	tb, err := b.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tb.Rollback() }()
+	var n int
+	for _, tx := range []*sql.Tx{ta, tb} {
+		if err := tx.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ta.Exec("INSERT INTO t VALUES (1)"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = tb.Exec("INSERT INTO t VALUES (2)")
+	if err == nil || !isBusy(err) {
+		t.Fatalf("expected a busy error, got %v", err)
+	}
+	if isBusy(nil) || isBusy(errors.New("database is locked")) || isBusy(ErrNotAVault) {
+		t.Fatal("something that is not a busy error was taken for one")
+	}
+	// A constraint error is not a busy error.
+	if _, err := ta.Exec("INSERT INTO t VALUES ('text')"); err == nil || isBusy(err) {
+		t.Fatalf("a type error was taken for a busy error: %v", err)
 	}
 }
