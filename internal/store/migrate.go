@@ -78,11 +78,14 @@ func isFourDigits(s string) bool {
 // cannot both apply one (the second sees the new version and skips it).
 func migrate(ctx context.Context, db *sql.DB, all []migration) error {
 	latest := len(all)
-	// Look before touching anything: a file that is not ours, or is newer than
-	// us, is left exactly as it was found.
-	if err := checkOurs(ctx, db, latest); err != nil {
-		return err
-	}
+	// There is no look before the first transaction on purpose: the checks read
+	// three things (application id, version, tables), and another process can
+	// finish its first upgrade between two of those reads, which would make a
+	// new vault look like somebody else's file. Inside a transaction that takes
+	// the write lock when it starts, the three reads agree. A foreign or newer
+	// file is still found before anything is written, because every transaction
+	// begins with the check, and a transaction that wrote nothing changes
+	// nothing.
 	for _, m := range all {
 		if err := applyOne(ctx, db, m, latest); err != nil {
 			return err
@@ -94,6 +97,9 @@ func migrate(ctx context.Context, db *sql.DB, all []migration) error {
 func applyOne(ctx context.Context, db *sql.DB, m migration, latest int) error {
 	tx, err := db.BeginTx(ctx, nil) // the driver begins immediately: see Open
 	if err != nil {
+		if isNotADatabase(err) {
+			return ErrNotAVault
+		}
 		return fmt.Errorf("could not start a database upgrade: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
