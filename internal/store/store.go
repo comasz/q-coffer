@@ -12,7 +12,8 @@ import (
 	"strconv"
 	"time"
 
-	_ "modernc.org/sqlite" // the pure Go SQLite driver; it registers itself as "sqlite"
+	"modernc.org/sqlite" // the pure Go SQLite driver; it registers itself as "sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Options are the settings the store needs. Nothing here has a default of its
@@ -50,28 +51,63 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("could not open the vault database: %w", err)
 	}
 	s := &Store{db: db}
-	if err := s.start(ctx, all); err != nil {
+	if err := s.start(ctx, all, opts); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *Store) start(ctx context.Context, all []migration) error {
+func (s *Store) start(ctx context.Context, all []migration, opts Options) error {
 	if err := migrate(ctx, s.db, all); err != nil {
 		return err
 	}
 	// The journal mode is stored in the file, so it is set only after the file
 	// is known to be a vault: setting it first would change somebody else's
 	// database. Write-ahead logging lets readers work during a write.
-	var mode string
-	if err := s.db.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&mode); err != nil {
-		return fmt.Errorf("could not set up the vault database: %w", err)
+	return s.enableWAL(ctx, opts.BusyTimeout)
+}
+
+// enableWAL turns write-ahead logging on. Changing the mode needs the file to
+// itself for a moment. SQLite waits for the busy timeout when it can, but when
+// two connections each hold a read lock and both want more it answers "busy" at
+// once, because waiting would be a deadlock. That happens when several
+// processes open a new vault together, so the mode is looked at first (it stays
+// on once set, so only the first opener has any work) and a busy answer is
+// retried until the busy timeout has passed.
+func (s *Store) enableWAL(ctx context.Context, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		var mode string
+		err := s.db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode)
+		if err == nil && mode != "wal" {
+			err = s.db.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&mode)
+		}
+		if err == nil {
+			if mode != "wal" {
+				return fmt.Errorf("could not turn on write-ahead logging (the database answered %q)", mode)
+			}
+			return nil
+		}
+		if !isBusy(err) || !time.Now().Before(deadline) {
+			return fmt.Errorf("could not set up the vault database: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
 	}
-	if mode != "wal" {
-		return fmt.Errorf("could not turn on write-ahead logging (the database answered %q)", mode)
+}
+
+// isBusy reports whether err is SQLite saying another connection holds a lock.
+func isBusy(err error) bool {
+	var e *sqlite.Error
+	if !errors.As(err, &e) {
+		return false
 	}
-	return nil
+	primary := e.Code() & 0xff // the low byte is the result code, the rest says which kind
+	return primary == sqlite3.SQLITE_BUSY || primary == sqlite3.SQLITE_LOCKED
 }
 
 // Close closes the database. Pending writes are already on disk.
