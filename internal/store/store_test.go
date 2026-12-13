@@ -287,31 +287,42 @@ func TestOpenRefusesANewerVault(t *testing.T) {
 	}
 }
 
-// Two processes (here, two goroutines with their own pools) opening a new vault
-// at once must end with one complete schema and no error.
-func TestOpeningTheSameNewVaultTwiceAtOnce(t *testing.T) {
+// Several processes (here, goroutines with their own pools) opening a new vault
+// at once must all succeed and end with one complete schema. It is repeated
+// with a new file each round because the failure it guards against, one opener
+// reading the file halfway through another's first upgrade, is a matter of
+// timing.
+func TestOpeningTheSameNewVaultAtOnce(t *testing.T) {
 	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "v.db")
-	var wg sync.WaitGroup
-	errs := make([]error, 6)
-	stores := make([]*Store, 6)
-	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			stores[i], errs[i] = Open(ctx, path, Options{BusyTimeout: 20 * time.Second})
-		}()
+	rounds := 40
+	if testing.Short() {
+		rounds = 5
 	}
-	wg.Wait()
-	for i, err := range errs {
-		if err != nil {
-			t.Fatalf("open %d: %v", i, err)
+	for round := 0; round < rounds; round++ {
+		path := filepath.Join(t.TempDir(), "v.db")
+		var wg sync.WaitGroup
+		errs := make([]error, 8)
+		stores := make([]*Store, len(errs))
+		for i := range errs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				stores[i], errs[i] = Open(ctx, path, Options{BusyTimeout: 20 * time.Second})
+			}()
 		}
-		defer func() { _ = stores[i].Close() }()
-	}
-	v, err := stores[0].SchemaVersion(ctx)
-	if err != nil || v != 1 {
-		t.Fatalf("version %d, %v", v, err)
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d, open %d: %v", round, i, err)
+			}
+		}
+		v, err := stores[0].SchemaVersion(ctx)
+		if err != nil || v != 1 {
+			t.Fatalf("version %d, %v", v, err)
+		}
+		for _, s := range stores {
+			_ = s.Close()
+		}
 	}
 }
 
