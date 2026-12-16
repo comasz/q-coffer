@@ -8,6 +8,11 @@
 // note) arrives here already sealed and is stored as a blob; the keys that are
 // stored are public keys, which are parsed again on every read.
 //
+// Items are stored as an opaque id and numbered versions that only ever grow by
+// one; the store checks that each value and each name is a sealed message
+// before it writes it, so a secret handed over in the clear is refused, not
+// kept.
+//
 // A database file is created with mode 0600 and opened with write-ahead
 // logging, foreign keys on, secure delete on and full synchronous writes, so a
 // deleted ciphertext is overwritten and a finished write survives a power cut.
