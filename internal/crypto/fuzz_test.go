@@ -237,6 +237,58 @@ func FuzzAgeFile(f *testing.F) {
 	})
 }
 
+// FuzzCheckSealed feeds CheckSealed any bytes and any limits. It must never panic
+// or change its input, and its answer must agree with a model: invalid limits
+// first, then the header, then the size, then the first line of an age file. It
+// must also never refuse what AgeFile accepts within the size, and Open must
+// never open what it refused.
+func FuzzCheckSealed(f *testing.F) {
+	id := newTestIdentity(f)
+	sealed := mustSeal(f, []byte(fakeSecret), id.Recipient())
+
+	for _, seed := range [][]byte{
+		sealed, sealed[2:], nil, {1}, {1, 1}, {1, 2}, {2, 1}, enveloped([]byte(sealIntro)),
+		[]byte(fakeSecret), append([]byte{1, 1}, sealed...), sealed[:len(sealed)/2], flipBit(sealed, 1, 3),
+	} {
+		f.Add(seed, 64*1024, 8)
+		f.Add(seed, 1, 1)
+		f.Add(seed, 0, 1)
+		f.Add(seed, 10, 2000)
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte, plaintext, recipients int) {
+		lim := Limits{MaxPlaintext: plaintext, MaxRecipients: recipients}
+		before := bytes.Clone(data)
+		err := CheckSealed(data, lim)
+		if !bytes.Equal(data, before) {
+			t.Fatal("CheckSealed changed what it was given")
+		}
+
+		var want error
+		switch {
+		case lim.validate() != nil:
+			want = ErrBadLimits
+		case len(data) < 2:
+			want = ErrNotSealed
+		case data[0] != 1 || data[1] != 1:
+			want = ErrUnsupportedFormat
+		case int64(len(data)) > lim.MaxSealedSize():
+			want = ErrTooLarge
+		case !strings.HasPrefix(string(data[2:]), sealIntro):
+			want = ErrNotSealed
+		}
+		if err != want { //nolint:errorlint // sentinel returned as is
+			t.Fatalf("got %v, the model says %v", err, want)
+		}
+		if err != nil {
+			requireSealError(t, err)
+			if _, openErr := Open(data, id, lim); openErr == nil {
+				t.Fatal("Open opened something that CheckSealed refused")
+			}
+		}
+	})
+}
+
 // FuzzSealOpen seals any message to any number of recipients and checks that the
 // recipients get it back, that someone else does not, and that the file shows
 // nothing of the message.

@@ -33,6 +33,7 @@ var parserFuzzers = map[string]string{
 	"Verify":                     "FuzzVerify",
 	"Open":                       "FuzzOpen",
 	"AgeFile":                    "FuzzAgeFile",
+	"CheckSealed":                "FuzzCheckSealed",
 	"Combine":                    "FuzzCombine",
 }
 

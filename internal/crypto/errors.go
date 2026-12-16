@@ -42,6 +42,13 @@ var (
 	// ErrBadLimits means the [Limits] are not set or are not valid.
 	ErrBadLimits = errors.New("the size limits are not valid: the largest message must be greater than zero, and the number of recipients must be between 1 and 1024")
 
+	// ErrBadRandomSize means RandomBytes was asked for no bytes or for more than
+	// it gives. It is a mistake in the program that asked.
+	ErrBadRandomSize = errors.New("random bytes can only be made in sizes from 1 to 1024; this is a mistake in the program that asked")
+
+	// ErrRandomFailed means the operating system gave no random bytes.
+	ErrRandomFailed = errors.New("the computer could not make random numbers, so nothing was made")
+
 	// ErrTooLarge means a message is larger than the limit allows.
 	ErrTooLarge = errors.New("the data is larger than the limit allows")
 
