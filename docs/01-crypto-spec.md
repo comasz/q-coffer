@@ -237,7 +237,7 @@ Each audit entry holds a sequence number, the time, the actor (owner, agent or d
 
 ## Rules for crypto code
 
-- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `AgeFile` (for exports), `Sign`, `Verify`, `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
+- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `CheckSealed` (the outer shape of a sealed message, for places that hold no key), `AgeFile` (for exports), `RandomBytes` (identifiers and nonces, 1 to 1024 bytes; keys are made by their own constructors), `Sign`, `Verify`, `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
 - Banned everywhere: `crypto/md5`, `crypto/sha1` (except inside the TOTP library), `crypto/des`, `crypto/rc4`, `crypto/rsa`, `crypto/dsa`, `crypto/elliptic`, and `math/rand` outside tests.
 - Every function in `internal/crypto` has tests, including tampering tests (a changed byte must fail), wrong-key tests, and fuzz tests for every parser. A test keeps the last one true: every exported function that takes bytes or text must be listed in `parsers_test.go`, either with the fuzz target that feeds it and calls it, or as a function that only writes.
 - Secret material is wiped from memory when no longer needed, where Go allows it. Secrets are never converted to strings for logging or errors.

@@ -3,6 +3,8 @@ package store
 import (
 	"encoding/hex"
 	"fmt"
+
+	"github.com/comasz/q-coffer/internal/crypto"
 )
 
 // IDSize is the length of an identifier in bytes.
@@ -35,3 +37,16 @@ func (id ID) String() string { return hex.EncodeToString(id[:]) }
 
 // IsZero reports whether the id is all zeros, which is never a valid id.
 func (id ID) IsZero() bool { return id == ID{} }
+
+// NewID makes a random id. The ids of items and keys are made by the device of
+// the owner, which signs records that name them; the server never picks one for
+// anybody.
+func NewID() (ID, error) {
+	var id ID
+	b, err := crypto.RandomBytes(IDSize)
+	if err != nil {
+		return ID{}, err
+	}
+	copy(id[:], b)
+	return id, nil
+}

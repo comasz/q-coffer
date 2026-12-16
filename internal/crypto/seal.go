@@ -80,6 +80,32 @@ func (l Limits) maxSealedSize() int64 {
 	return message + extra
 }
 
+// MaxSealedSize is the size in bytes of the largest sealed message, header
+// included, that Open reads under these limits, and so the most that a store has
+// any reason to keep for one value. It is zero if the limits are not valid.
+func (l Limits) MaxSealedSize() int64 {
+	if l.validate() != nil {
+		return 0
+	}
+	return l.maxSealedSize()
+}
+
+// CheckSealed says whether data has the outer shape of a sealed message that
+// [Open] would read under lim: the header of this format, a size within what the
+// limits allow, and the first line of an age file. It decrypts nothing and has no
+// key, so it cannot tell a whole message from a damaged one or from one sealed to
+// somebody else; it exists so that a place that only stores ciphertext (the vault
+// database, which never holds a key) can refuse plaintext, text or any other kind
+// of object that was put where a sealed message belongs. It returns
+// [ErrBadLimits], [ErrNotSealed], [ErrUnsupportedFormat] or [ErrTooLarge].
+func CheckSealed(data []byte, lim Limits) error {
+	if err := lim.validate(); err != nil {
+		return err
+	}
+	_, err := ageFile(data, lim.maxSealedSize())
+	return err
+}
+
 // Seal encrypts plaintext so that each of the recipients, and nobody else, can
 // open it with [Open]. The result is a sealed message: the two-byte header that
 // every q-coffer object starts with (the format version and the algorithm), then a
