@@ -7,6 +7,9 @@ var (
 	ErrNotFound = errors.New("store: not found")
 	// ErrExists means an id or a key is already stored.
 	ErrExists = errors.New("store: already stored")
+	// ErrConflict means a version was not the next one in line: another change
+	// got there first, or the caller worked from an old copy.
+	ErrConflict = errors.New("store: this is not the next version of the item")
 	// ErrNotAVault means the file is a database that q-coffer did not create.
 	ErrNotAVault = errors.New("this file is not a q-coffer vault, so it was left alone")
 	// ErrNewerVault means the vault was written by a newer q-coffer than this one.
