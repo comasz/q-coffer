@@ -120,6 +120,10 @@ var (
 	// changed. Nothing says which, and nothing needs to: it is not to be trusted.
 	ErrBadSignature = errors.New("the signature does not match: it is damaged, was made by another key or for another purpose, or the data it covers was changed")
 
+	// ErrBadItemRecord means the record of an item version is not complete: it
+	// has no item id, its version number is below 1 or its time is before 1970.
+	ErrBadItemRecord = errors.New("this item version is not complete: it needs an item id, a version number from 1 and a time; if it was read from storage, the stored record is damaged")
+
 	// ErrSignFailed means signing failed for a reason that should not happen,
 	// and nothing was produced. This includes a signature that did not check out
 	// when it was tried before being handed over.
