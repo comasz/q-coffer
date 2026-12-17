@@ -45,7 +45,7 @@ func TestOpenCreatesAPrivateVault(t *testing.T) {
 		t.Errorf("the vault folder has mode %o, want 700", dir.Mode().Perm())
 	}
 	v, err := s.SchemaVersion(ctx)
-	if err != nil || v != 1 {
+	if err != nil || v != latestSchema(t) {
 		t.Fatalf("schema version %d, %v", v, err)
 	}
 }
@@ -318,7 +318,7 @@ func TestOpeningTheSameNewVaultAtOnce(t *testing.T) {
 			}
 		}
 		v, err := stores[0].SchemaVersion(ctx)
-		if err != nil || v != 1 {
+		if err != nil || v != latestSchema(t) {
 			t.Fatalf("version %d, %v", v, err)
 		}
 		for _, s := range stores {

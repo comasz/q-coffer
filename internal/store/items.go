@@ -10,8 +10,9 @@ import (
 	"github.com/comasz/q-coffer/internal/crypto"
 )
 
-// Version is one version of an item: a sealed value and its sealed metadata.
-// Both are sealed messages that the store never opens. The value holds the
+// Version is one version of an item: a sealed value and its sealed metadata,
+// with the owner's signature on them. Both are sealed messages that the store
+// never opens. The value holds the
 // secret; the metadata holds everything about it that must stay private, such
 // as its name and its notes. Neither is ever stored as text.
 type Version struct {
@@ -22,6 +23,11 @@ type Version struct {
 	Value     []byte
 	Metadata  []byte
 	CreatedAt time.Time
+	// Signature is the owner's signature on the record of this version
+	// ([crypto.SignItemRecord]): the item, the number, the time and the hash of
+	// the whole value and metadata. The store checks it before it keeps a
+	// version and again every time it reads one back.
+	Signature []byte
 }
 
 // Item is an item as a list shows it: its opaque id, when it was made and the
@@ -63,14 +69,49 @@ func (v Version) check(lim ItemLimits) error {
 	return nil
 }
 
+// verify checks the owner's signature on the version. owner must be the
+// owner's verifying key from somewhere the caller trusts. A version without a
+// signature is [ErrUnsigned]; one whose signature does not match what is in the
+// version (another item, another number, another time, a value or a name that
+// was changed) is [ErrBadSignature].
+func (v Version) verify(owner crypto.VerifyingKey) error {
+	if owner.IsZero() {
+		return fmt.Errorf("%w: there is no owner key to check the signature with", ErrInvalid)
+	}
+	if len(v.Signature) == 0 {
+		return ErrUnsigned
+	}
+	err := crypto.VerifyItemRecord(owner, crypto.ItemRecord{
+		ItemID:    [crypto.ItemIDSize]byte(v.ItemID),
+		Number:    v.Number,
+		CreatedAt: v.CreatedAt.Unix(),
+		Value:     v.Value,
+		Metadata:  v.Metadata,
+	}, v.Signature)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, crypto.ErrBadItemRecord):
+		return fmt.Errorf("%w: the version is not complete (%w)", ErrInvalid, err)
+	default:
+		return fmt.Errorf("%w (%w)", ErrBadSignature, err)
+	}
+}
+
 // CreateItem stores a new item with its first version, in one transaction: all
-// of it or none. v.Number must be 1. An id that is already an item is refused
+// of it or none. v.Number must be 1. owner is the owner's verifying key; the
+// version is kept only if the owner signed it (ErrBadSignature or ErrUnsigned
+// otherwise), so a client that is not the owner, or a copy of an old record,
+// cannot put a value in the vault. An id that is already an item is refused
 // with ErrExists and nothing is changed.
-func (s *Store) CreateItem(ctx context.Context, v Version, lim ItemLimits) error {
+func (s *Store) CreateItem(ctx context.Context, owner crypto.VerifyingKey, v Version, lim ItemLimits) error {
 	if v.Number != 1 {
 		return fmt.Errorf("%w: the first version of an item is number 1", ErrInvalid)
 	}
 	if err := v.check(lim); err != nil {
+		return err
+	}
+	if err := v.verify(owner); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -97,9 +138,14 @@ func (s *Store) CreateItem(ctx context.Context, v Version, lim ItemLimits) error
 // be the one after the newest the item has: the owner signs the number with the
 // version, so the store does not pick it, and it never leaves a gap or reuses a
 // number. A number that is not next, because another change got there first, is
-// refused with ErrConflict; an item that does not exist, with ErrNotFound.
-func (s *Store) AddVersion(ctx context.Context, v Version, lim ItemLimits) error {
+// refused with ErrConflict; an item that does not exist, with ErrNotFound. As
+// with CreateItem the version is kept only if the owner signed it, with the
+// key owner.
+func (s *Store) AddVersion(ctx context.Context, owner crypto.VerifyingKey, v Version, lim ItemLimits) error {
 	if err := v.check(lim); err != nil {
+		return err
+	}
+	if err := v.verify(owner); err != nil {
 		return err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -141,31 +187,56 @@ func insertVersion(ctx context.Context, tx *sql.Tx, v Version) error {
 		}
 		return fmt.Errorf("could not store the version: %w", err)
 	}
+	// The record goes in with the version, in the same transaction: a version
+	// is never stored without the signature that says it is the owner's.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO item_records (item_id, version, signature) VALUES (?, ?, ?)`,
+		v.ItemID[:], v.Number, v.Signature); err != nil {
+		return fmt.Errorf("could not store the version: %w", err)
+	}
 	return nil
 }
 
-const versionColumns = `item_id, version, value, metadata, created_at`
+// versionColumns are what a read selects from a version joined with its
+// record. The record is a LEFT JOIN so that a version without one is noticed
+// and reported, not silently left out.
+const (
+	versionColumns = `v.item_id, v.version, v.value, v.metadata, v.created_at, r.signature`
+	versionFrom    = `item_versions v LEFT JOIN item_records r ON r.item_id = v.item_id AND r.version = v.version`
+)
+
+// Every read below takes owner, the owner's verifying key, and checks the
+// owner's signature on each version before it returns it. A version without a
+// signature is ErrUnsigned and one whose signature does not match is
+// ErrBadSignature: whoever holds the file, or the server it came from, cannot
+// make the owner's device take a value that the owner did not sign. The key must
+// be one the caller already trusts, never one read from this vault's own
+// public_keys table when the caller is a client of a server it does not trust.
+//
+// The signature proves a version is the owner's, not that it is the newest: a
+// server can show an older version with its own valid signature. A reader that
+// has seen a higher number for the item must compare it with Number.
 
 // Latest returns the newest version of an item, or ErrNotFound.
-func (s *Store) Latest(ctx context.Context, id ID) (Version, error) {
+func (s *Store) Latest(ctx context.Context, owner crypto.VerifyingKey, id ID) (Version, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT `+versionColumns+` FROM item_versions WHERE item_id = ? ORDER BY version DESC LIMIT 1`, id[:])
-	return scanVersion(row, id)
+		`SELECT `+versionColumns+` FROM `+versionFrom+` WHERE v.item_id = ? ORDER BY v.version DESC LIMIT 1`, id[:])
+	return readVerified(row, owner, id)
 }
 
 // Version returns one version of an item, or ErrNotFound.
-func (s *Store) Version(ctx context.Context, id ID, number int) (Version, error) {
+func (s *Store) Version(ctx context.Context, owner crypto.VerifyingKey, id ID, number int) (Version, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT `+versionColumns+` FROM item_versions WHERE item_id = ? AND version = ?`, id[:], number)
-	return scanVersion(row, id)
+		`SELECT `+versionColumns+` FROM `+versionFrom+` WHERE v.item_id = ? AND v.version = ?`, id[:], number)
+	return readVerified(row, owner, id)
 }
 
 // Versions returns every version of an item, oldest first, or ErrNotFound. If
 // the numbers do not run 1, 2, 3 without a gap the file was changed behind the
 // store's back, and the answer is ErrCorrupt.
-func (s *Store) Versions(ctx context.Context, id ID) ([]Version, error) {
+func (s *Store) Versions(ctx context.Context, owner crypto.VerifyingKey, id ID) ([]Version, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+versionColumns+` FROM item_versions WHERE item_id = ? ORDER BY version`, id[:])
+		`SELECT `+versionColumns+` FROM `+versionFrom+` WHERE v.item_id = ? ORDER BY v.version`, id[:])
 	if err != nil {
 		return nil, fmt.Errorf("could not read the item: %w", err)
 	}
@@ -186,6 +257,13 @@ func (s *Store) Versions(ctx context.Context, id ID) ([]Version, error) {
 	}
 	if len(out) == 0 {
 		return nil, ErrNotFound
+	}
+	// The shape of the whole history is right; now each version must be the
+	// owner's. Nothing is returned if even one is not.
+	for _, v := range out {
+		if err := v.verifyRead(owner, id); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -226,16 +304,37 @@ func (s *Store) Items(ctx context.Context) ([]Item, error) {
 	return out, nil
 }
 
+// readVerified reads one row and checks the owner's signature on it.
+func readVerified(r scanner, owner crypto.VerifyingKey, want ID) (Version, error) {
+	v, err := scanVersion(r, want)
+	if err != nil {
+		return Version{}, err
+	}
+	if err := v.verifyRead(owner, want); err != nil {
+		return Version{}, err
+	}
+	return v, nil
+}
+
+// verifyRead is verify for a version that was read, with the item and the number
+// named in the error.
+func (v Version) verifyRead(owner crypto.VerifyingKey, item ID) error {
+	if err := v.verify(owner); err != nil {
+		return fmt.Errorf("item %s, version %d: %w", item, v.Number, err)
+	}
+	return nil
+}
+
 // scanVersion reads one row and checks it again: whatever is in the file, only
-// something that looks like what the store wrote leaves it. want is the item
-// that was asked for.
+// something that looks like what the store wrote leaves it. The signature is
+// read but not checked here. want is the item that was asked for.
 func scanVersion(r scanner, want ID) (Version, error) {
 	var (
-		id, value, metadata []byte
-		number              int
-		at                  int64
+		id, value, metadata, signature []byte
+		number                         int
+		at                             int64
 	)
-	if err := r.Scan(&id, &number, &value, &metadata, &at); err != nil {
+	if err := r.Scan(&id, &number, &value, &metadata, &at, &signature); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Version{}, ErrNotFound
 		}
@@ -244,7 +343,7 @@ func scanVersion(r scanner, want ID) (Version, error) {
 	if len(id) != IDSize || number < 1 {
 		return Version{}, fmt.Errorf("%w: a version has a bad id or number", ErrCorrupt)
 	}
-	v := Version{Number: number, Value: value, Metadata: metadata, CreatedAt: time.Unix(at, 0).UTC()}
+	v := Version{Number: number, Value: value, Metadata: metadata, CreatedAt: time.Unix(at, 0).UTC(), Signature: signature}
 	copy(v.ItemID[:], id)
 	// The size limit is not applied here, only the shape: a value that was
 	// sealed under a larger limit than today's is still the owner's value.

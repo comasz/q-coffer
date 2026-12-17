@@ -16,6 +16,14 @@ var (
 	ErrNewerVault = errors.New("this vault was written by a newer version of q-coffer: update q-coffer before opening it")
 	// ErrCorrupt means a stored row does not look like what the store wrote.
 	ErrCorrupt = errors.New("a stored record is damaged")
+	// ErrUnsigned means a version has no signature from the owner: it was stored
+	// by something that is not the owner, or before signatures were kept. It is
+	// not used.
+	ErrUnsigned = errors.New("store: this version has no signature from the owner, so it was not used")
+	// ErrBadSignature means the owner's signature on a version does not match
+	// the version: it was changed, moved to another item or number, or never
+	// made by the owner. Treat the stored copy as forged or damaged.
+	ErrBadSignature = errors.New("store: the owner's signature does not match this version, so it was not used: it was changed, moved or made up")
 	// ErrInvalid means the caller gave the store something it must never keep.
 	ErrInvalid = errors.New("store: invalid record")
 )

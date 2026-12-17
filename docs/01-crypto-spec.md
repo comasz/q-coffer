@@ -147,6 +147,28 @@ A verifying key is also written as text: the unpadded URL-safe base64 of RFC 464
 
 **Memory.** Go cannot erase the copies of a key that the standard library makes, so `Destroy` stops a signing key from being used and releases it, and does not promise that it is gone from memory. Signing and checking never change what they are given.
 
+## Item records
+
+A sealed message does not say where it belongs or who made it (see [Sealed messages](#sealed-messages)), so every stored version of an item has a record that the owner signs. `SignItemRecord` makes the signature when the owner's device adds an item or rotates it, and `VerifyItemRecord` checks it. The vault checks it before it stores a version, and every reader checks it before it uses one, with the owner's verifying key from where it is already trusted (the one kept when the vault was made), never one that came with the data.
+
+**What is signed.** Exactly 162 bytes, every field with a fixed size and a fixed place, so no field can lend a byte to its neighbour and two records that differ anywhere never have the same bytes (a test tries the cases that break a record written without fixed sizes, such as a byte that moves from the value to the metadata):
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | The record format, 1 |
+| 1 | 1 | The kind of record, 1: one version of an item |
+| 2 | 16 | The item id |
+| 18 | 8 | The version number, big endian |
+| 26 | 8 | The time the owner made the version, in seconds since 1970, big endian |
+| 34 | 64 | SHA-512 of the whole sealed value, its two header bytes included |
+| 98 | 64 | SHA-512 of the whole sealed metadata, its two header bytes included |
+
+The signature is an ordinary `Sign` for the purpose `q-coffer/v1/item`, so the same bytes signed for any other purpose do not check out as an item record, and an item signature is no good for any other purpose. The metadata is in the record so that whoever stores a version cannot give a value another version's name and notes. A later format of the record is a new format byte, never a change to these.
+
+**What it refuses.** Signing refuses a record without an item id (all zeros), with a number below 1 or a time before 1970, and a value or metadata that is not a sealed message (a plain value, a name that was never sealed, a bare age file or a signature put where a message belongs). Checking refuses the same fields, and answers "the signature does not match" for everything else: a value or name that changed in any bit, a value moved to another item or another version number, another time, another key, another purpose.
+
+**What it does not say.** That a version is the newest. An older version, shown again with its own signature, still checks out, because it was signed and its number is the one in the record. What the record gives a reader is that number, signed, so a reader that remembers the newest number it has seen for an item can refuse a server that shows less. A reader with no such memory (a device that has never seen the item) cannot tell, and the audit log, which records every change, is what shows a hidden version afterwards.
+
 ## Splitting
 
 `Split` divides a secret into shares, and `Combine` puts any threshold of them back together. They are the only way the rest of q-coffer splits a key, and break glass uses them for its own (see [Break-glass key splitting](#break-glass-key-splitting)).
@@ -237,7 +259,7 @@ Each audit entry holds a sequence number, the time, the actor (owner, agent or d
 
 ## Rules for crypto code
 
-- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `CheckSealed` (the outer shape of a sealed message, for places that hold no key), `AgeFile` (for exports), `RandomBytes` (identifiers and nonces, 1 to 1024 bytes; keys are made by their own constructors), `Sign`, `Verify`, `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
+- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `CheckSealed` (the outer shape of a sealed message, for places that hold no key), `AgeFile` (for exports), `RandomBytes` (identifiers and nonces, 1 to 1024 bytes; keys are made by their own constructors), `Sign`, `Verify`, `SignItemRecord`, `VerifyItemRecord` (the signed record of a stored item version), `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
 - Banned everywhere: `crypto/md5`, `crypto/sha1` (except inside the TOTP library), `crypto/des`, `crypto/rc4`, `crypto/rsa`, `crypto/dsa`, `crypto/elliptic`, and `math/rand` outside tests.
 - Every function in `internal/crypto` has tests, including tampering tests (a changed byte must fail), wrong-key tests, and fuzz tests for every parser. A test keeps the last one true: every exported function that takes bytes or text must be listed in `parsers_test.go`, either with the fuzz target that feeds it and calls it, or as a function that only writes.
 - Secret material is wiped from memory when no longer needed, where Go allows it. Secrets are never converted to strings for logging or errors.
