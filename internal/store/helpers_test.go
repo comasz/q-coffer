@@ -47,3 +47,14 @@ func newTestKeys(t *testing.T) (crypto.VerifyingKey, crypto.Recipient, *crypto.I
 	t.Cleanup(id.Destroy)
 	return sk.VerifyingKey(), id.Recipient(), id
 }
+
+// latestSchema is the number of the newest migration, which is the schema
+// version of a vault that is up to date.
+func latestSchema(t testing.TB) int {
+	t.Helper()
+	all, err := loadMigrations()
+	if err != nil || len(all) == 0 {
+		t.Fatalf("migrations: %v", err)
+	}
+	return all[len(all)-1].version
+}

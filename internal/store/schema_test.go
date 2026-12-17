@@ -109,6 +109,9 @@ func TestSchemaIsPinned(t *testing.T) {
 		"item_versions.metadata BLOB",   // sealed: name, note
 		"item_versions.value BLOB",      // sealed: the secret
 		"item_versions.version INTEGER", // 1, 2, 3 ...
+		"item_records.item_id BLOB",
+		"item_records.signature BLOB", // the owner's signature on the version
+		"item_records.version INTEGER",
 		"items.created_at INTEGER",
 		"items.id BLOB", // opaque id; the name is sealed in metadata
 		"public_keys.created_at INTEGER",
