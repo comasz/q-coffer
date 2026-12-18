@@ -284,3 +284,16 @@ func VerifyGrant(owner VerifyingKey, g Grant, signature []byte, now time.Time, s
 	}
 	return nil
 }
+
+// ValidGrantHost reports whether h is a host name as a [Grant] writes it:
+// lower-case letters, digits, hyphens and dots, no port, no wildcard, no
+// trailing dot, in labels of 1 to 63 characters, at most 253 in all. It exists
+// so that a caller can tell the owner which entry is wrong; [SignGrant] makes
+// the same check.
+func ValidGrantHost(h string) bool { return validGrantHost(h) }
+
+// ValidGrantCommand reports whether c is a program as a [Grant] writes it: a
+// bare name or an absolute path, with no control characters. It exists so that
+// a caller can tell the owner which entry is wrong; [SignGrant] makes the same
+// check.
+func ValidGrantCommand(c string) bool { return validGrantCommand(c) }
