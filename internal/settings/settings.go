@@ -71,7 +71,17 @@ type Grants struct {
 	// MaxExpiry is the longest grant the app offers. Zero is not allowed here;
 	// "no expiry" is a per-grant choice the owner makes with a warning.
 	MaxExpiry Duration `toml:"max_expiry"`
+	// MaxHosts and MaxCommands are the most hosts, and the most programs, one
+	// grant may name. They are between 1 and 64, the most the signed grant
+	// format can hold.
+	MaxHosts    int `toml:"max_hosts"`
+	MaxCommands int `toml:"max_commands"`
 }
+
+// maxGrantList is the most hosts, or commands, a signed grant can hold. It is a
+// fact about the format (the same number is crypto.MaxGrantList, which this
+// package must not import), not a setting.
+const maxGrantList = 64
 
 // Pairing controls agent pairing requests.
 type Pairing struct {
@@ -124,7 +134,7 @@ type Hint struct {
 func Default() Settings {
 	return Settings{
 		Server:   Server{Mode: ModePersonal, Listen: "127.0.0.1:8443"},
-		Grants:   Grants{DefaultExpiry: Duration(8 * time.Hour), MaxExpiry: Duration(30 * 24 * time.Hour)},
+		Grants:   Grants{DefaultExpiry: Duration(8 * time.Hour), MaxExpiry: Duration(30 * 24 * time.Hour), MaxHosts: 16, MaxCommands: 16},
 		Pairing:  Pairing{Expiry: Duration(10 * time.Minute), CodeDigits: 6},
 		Requests: Requests{MaxClockSkew: Duration(time.Minute), NonceTTL: Duration(5 * time.Minute)},
 		Limits: Limits{
@@ -209,6 +219,10 @@ func (s Settings) Validate() error {
 	}
 	if s.Grants.MaxExpiry < s.Grants.DefaultExpiry {
 		return errors.New("grants.max_expiry must not be shorter than grants.default_expiry")
+	}
+	if s.Grants.MaxHosts < 1 || s.Grants.MaxHosts > maxGrantList ||
+		s.Grants.MaxCommands < 1 || s.Grants.MaxCommands > maxGrantList {
+		return fmt.Errorf("grants.max_hosts and grants.max_commands must be between 1 and %d", maxGrantList)
 	}
 	if s.Pairing.Expiry <= 0 {
 		return errors.New("pairing.expiry must be longer than zero")
