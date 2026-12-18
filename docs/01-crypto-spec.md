@@ -169,6 +169,33 @@ The signature is an ordinary `Sign` for the purpose `q-coffer/v1/item`, so the s
 
 **What it does not say.** That a version is the newest. An older version, shown again with its own signature, still checks out, because it was signed and its number is the one in the record. What the record gives a reader is that number, signed, so a reader that remembers the newest number it has seen for an item can refuse a server that shows less. A reader with no such memory (a device that has never seen the item) cannot tell, and the audit log, which records every change, is what shows a hidden version afterwards.
 
+## Grant records
+
+A grant is the owner's permission for one agent to use one item (see [the agent access spec](02-agent-access-spec.md#grants)). `SignGrant` makes the owner's signature on it, and `VerifyGrant` checks the signature **and the time** in one call: there is no way to check a grant without saying what time it is, so no caller can forget the expiry.
+
+**What is signed.** Every number has a fixed size and every list entry starts with its length, so no field can lend a byte to its neighbour (a test tries the cases that break a record without lengths, such as a byte that moves from one host to the next, or an entry from the hosts to the programs):
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | The record format, 1 |
+| 1 | 1 | The kind of record, 2: a grant (1 is an item version) |
+| 2 | 1 | Flags: bit 0 reveal, bit 1 ask every time, bit 2 no expiry |
+| 3 | 8 | The serial, big endian |
+| 11 | 8 | When the owner made the grant, seconds since 1970, big endian |
+| 19 | 8 | When it ends, big endian; 0 for no expiry |
+| 27 | 16 | The item id |
+| 43 | 64 | The agent: SHA-512 of the binary form of the agent's verifying key |
+| 107 | 1 + ... | The number of hosts, then each: 1 byte of length and the host |
+| ... | 1 + ... | The number of programs, then each: 1 byte of length and the program |
+
+The signature is an ordinary `Sign` for the purpose `q-coffer/v1/grant`. A grant is for an item, not for one of its versions; the agent checks each version against its item record. The agent is named by its key, not by a name the server keeps, so the grant belongs to whoever holds that private key and the agent proves it by signing its requests.
+
+**What it refuses, when signing and when checking.** A grant with no item or no agent, a serial below 1, a negative time, an end that is not after the time it was issued, "no expiry" together with an end, or an end of 0 without "no expiry" (an expiry that was never filled in is not "never"). Hosts must be lower-case letters, digits, hyphens and dots in labels of 1 to 63 characters, at most 253 in all, with no port, wildcard, trailing dot, upper case or non-ASCII (an international name is written in its `xn--` form). A program must be a bare name with no separator and no colon, or an absolute path (`/...` or `C:\...`) with no empty, `.` or `..` part; a relative path such as `./gh` is refused, and so is any control character. Both lists must be in strictly ascending order, which also rules out repeats, and hold at most 64 entries (the settings can lower that, never raise it). Nothing is normalised on the way in or out, so there is one spelling for each grant.
+
+**Checking.** In this order: the grant is complete and well formed (an error that says so), the signature (the same errors as any signature), then the time. The signature comes before the time so that a forged grant is never reported as merely out of date. A grant is good before the second it ends and not in it, and a grant dated later than the clock plus the allowed skew (`requests.max_clock_skew`) is not yet in force. The zero time is never in force, and a negative skew counts as none.
+
+**What it does not say.** That the grant is the newest one for the agent and the item: an older grant, shown again, still verifies, which is how a server could keep showing the grant from before the owner narrowed it. The serial is in the signed bytes so that a reader that remembers the highest serial it has seen for the pair can refuse an older one; the vault's `Checker.Authorize` takes that number. A reader that has never seen the pair cannot tell. It also does not say who is asking, and it does not stop a copy of a grant held by someone else from being used by the agent it names; the caller checks that the requester holds the key.
+
 ## Splitting
 
 `Split` divides a secret into shares, and `Combine` puts any threshold of them back together. They are the only way the rest of q-coffer splits a key, and break glass uses them for its own (see [Break-glass key splitting](#break-glass-key-splitting)).

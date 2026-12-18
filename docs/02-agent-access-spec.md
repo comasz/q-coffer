@@ -38,6 +38,25 @@ A grant says: *this agent may use this secret, this way, until this time.* It is
 
 Only the owner creates, widens, extends or renews a grant. An agent can only **ask**, with `request_access`, and the request appears in the app with a QR code to approve from the phone.
 
+### How a grant is signed and checked
+
+The owner's device signs the grant with the owner's ML-DSA-65 key ([the signed bytes](01-crypto-spec.md#grant-records)). The agent in it is named by the hash of its signing key, and the item by its id. Every grant has a **serial**, 1 for the first grant an agent gets for an item and one more for each replacement, which is how the owner changes a grant: a new, signed grant with a higher serial. Nothing edits a grant, and nothing but the owner's key can make one that is accepted.
+
+Before the server hands out a secret, and again before the helper uses it, the grant is checked, in this order:
+
+1. It is the owner's, whole and in time. The owner's key comes from where the checker already trusts it, never from the grant. A grant at or after its end second is expired; one dated further ahead than the allowed clock difference is not yet in force.
+2. It was made for this agent (the key that signed the request) and for this item.
+3. It is not older than the newest grant the checker has seen for the agent and the item. A checker that remembers nothing cannot tell, so the server and the helper each need to keep the highest serial they have seen. The check takes that number; keeping it is not built yet, so until then an older grant that has not expired is still accepted.
+4. It allows this use: for HTTP, the host is on the list; for running a program, the program is on the list; for reveal, reveal is on.
+
+A host is compared after only the letters A to Z are lower-cased. A port, a trailing dot, a wildcard, a longer or shorter name, and look-alike letters (the Kelvin sign, a Cyrillic "e") are all different hosts and are refused. A program is compared exactly: a bare name never matches a path and a path never matches another. Hosts and programs are separate permissions: a secret that may go to a host may not be given to a program, reveal opens neither, and no combination of the other fields allows reveal.
+
+"Ask every time" is signed in the grant, but a check cannot ask anyone. It tells the caller that this use needs a fresh approval, and the caller must not go ahead without one.
+
+The settings `grants.default_expiry`, `grants.max_expiry`, `grants.max_hosts` and `grants.max_commands` limit what the owner's device makes. "No expiry" is a choice of its own and a grant with its expiry left out is refused, never read as "forever". What a device accepts is what was signed, so lowering a limit does not void an earlier grant.
+
+What a grant cannot do: a stolen copy is as good as the original for the agent it names until it ends or a newer grant replaces it (and only a checker that has seen the newer one knows). Revoking therefore also removes the agent's access to the ciphertext, and the secret should be rotated.
+
 ## Ways to use a secret
 
 ### 1. HTTP with the secret added (preferred)
