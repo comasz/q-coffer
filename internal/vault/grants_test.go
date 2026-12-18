@@ -101,7 +101,7 @@ func TestLifetimes(t *testing.T) {
 		t.Fatalf("one second too long: %v", err)
 	}
 	// Seconds are whole: a lifetime below one is refused, one and a half is one.
-	if _, err := issue(func(s *GrantSpec) { s.Lifetime = 999 * time.Millisecond }); !errors.Is(err, ErrBadGrantRequest) {
+	if _, err := issue(func(s *GrantSpec) { s.Lifetime = 999 * time.Millisecond }); !errors.Is(err, ErrBadGrantRequest) || !strings.Contains(err.Error(), "at least a second") {
 		t.Fatalf("under a second: %v", err)
 	}
 	if g, err := issue(func(s *GrantSpec) { s.Lifetime = 1500 * time.Millisecond }); err != nil || g.Grant.ExpiresAt != testNow.Unix()+1 {
@@ -163,6 +163,13 @@ func TestIssueRefusesWhatCannotBeGranted(t *testing.T) {
 			g, err := IssueGrant(owner, spec, testNow, p)
 			if !errors.Is(err, c.want) {
 				t.Fatalf("got %v, want %v", err, c.want)
+			}
+			// The owner is told which part is wrong, not just that something is.
+			switch {
+			case len(spec.Hosts) > 0 && c.want == ErrBadGrantRequest && !strings.Contains(err.Error(), "plain host name"):
+				t.Fatalf("a bad host should say so: %v", err)
+			case len(spec.Commands) > 0 && c.want == ErrBadGrantRequest && !strings.Contains(err.Error(), "bare name"):
+				t.Fatalf("a bad program should say so: %v", err)
 			}
 			if g.Signature != nil {
 				t.Fatal("a signature came with the error")
@@ -482,10 +489,35 @@ func TestSettingsAndTheFormatAgreeOnTheMostHosts(t *testing.T) {
 func TestAsciiLowerLeavesEverythingElse(t *testing.T) {
 	for in, want := range map[string]string{
 		"API.Example.COM": "api.example.com", "": "", "eKy": "eKy", "İ": "İ", "ABC123-_~": "abc123-_~",
-		"\xff\xc3A": "\xff\xc3a",
+		"\xff\xc3A": "\xff\xc3a", "AZaz@[`{": "azaz@[`{",
 	} {
 		if got := asciiLower(in); got != want {
 			t.Errorf("asciiLower(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestPolicyTakesEachSettingFromItsOwn(t *testing.T) {
+	s := settings.Default()
+	s.Grants.DefaultExpiry = settings.Duration(2 * time.Hour)
+	s.Grants.MaxExpiry = settings.Duration(5 * time.Hour)
+	s.Grants.MaxHosts, s.Grants.MaxCommands = 3, 5
+	want := GrantPolicy{DefaultExpiry: 2 * time.Hour, MaxExpiry: 5 * time.Hour, MaxHosts: 3, MaxCommands: 5}
+	if got := PolicyFrom(s); got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestTheCheckersSkewIsUsed(t *testing.T) {
+	w := newWorld(t, nil) // issued at testNow
+	use := Use{Kind: UseHTTP, Host: "api.example.com"}
+	early := testNow.Add(-30 * time.Second) // this clock is behind the owner's by 30 s
+	if _, err := w.authorize(use, 0, early); err != nil {
+		t.Errorf("30 s of difference with a minute allowed: %v", err)
+	}
+	strict := w.checker
+	strict.Skew = 0
+	if _, err := strict.Authorize(w.grant, w.agent.VerifyingKey(), testItem, use, 0, early); !errors.Is(err, crypto.ErrGrantNotYetValid) {
+		t.Errorf("no skew allowed: %v", err)
 	}
 }
