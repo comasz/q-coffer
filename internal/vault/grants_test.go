@@ -166,9 +166,9 @@ func TestIssueRefusesWhatCannotBeGranted(t *testing.T) {
 			}
 			// The owner is told which part is wrong, not just that something is.
 			switch {
-			case len(spec.Hosts) > 0 && c.want == ErrBadGrantRequest && !strings.Contains(err.Error(), "plain host name"):
+			case len(spec.Hosts) > 0 && errors.Is(c.want, ErrBadGrantRequest) && !strings.Contains(err.Error(), "plain host name"):
 				t.Fatalf("a bad host should say so: %v", err)
-			case len(spec.Commands) > 0 && c.want == ErrBadGrantRequest && !strings.Contains(err.Error(), "bare name"):
+			case len(spec.Commands) > 0 && errors.Is(c.want, ErrBadGrantRequest) && !strings.Contains(err.Error(), "bare name"):
 				t.Fatalf("a bad program should say so: %v", err)
 			}
 			if g.Signature != nil {

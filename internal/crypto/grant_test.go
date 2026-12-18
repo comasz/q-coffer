@@ -6,10 +6,13 @@ import (
 	"crypto/sha512"
 	"encoding/binary"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // grantErrors are all the errors the grant functions can return. They are
@@ -595,4 +598,56 @@ func listOK(list []string, valid func(string) bool) bool {
 		}
 	}
 	return true
+}
+
+var (
+	hostModel    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+	absModel     = regexp.MustCompile(`^(/|[A-Za-z]:[\\/])(.+)$`)
+	segmentSplit = regexp.MustCompile(`[\\/]`)
+)
+
+// modelHost says what a host may be, written as a pattern and not as a loop.
+func modelHost(h string) bool { return len(h) <= 253 && hostModel.MatchString(h) }
+
+// modelCommand says what a program may be, in the words of the spec.
+func modelCommand(c string) bool {
+	if len(c) == 0 || len(c) > 255 || !utf8.ValidString(c) || strings.TrimSpace(c) != c {
+		return false
+	}
+	for _, r := range c {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	if m := absModel.FindStringSubmatch(c); m != nil {
+		for _, part := range segmentSplit.Split(m[2], -1) {
+			if part == "" || part == "." || part == ".." {
+				return false
+			}
+		}
+		return true
+	}
+	return !strings.ContainsAny(c, `/\:`) && c != "." && c != ".."
+}
+
+func FuzzValidGrantHost(f *testing.F) {
+	for _, s := range []string{"api.example.com", "", ".", "A.example", "a..b", "-a", "xn--bcher-kva.example", "e\u212Ax", "*.example.com", "a.example.", "192.0.2.1", "a:1"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, h string) {
+		if got, want := ValidGrantHost(h), modelHost(h); got != want {
+			t.Fatalf("ValidGrantHost(%q) = %v, the model says %v", h, got, want)
+		}
+	})
+}
+
+func FuzzValidGrantCommand(f *testing.F) {
+	for _, s := range []string{"gh", "/usr/bin/gh", `C:\Tools\t.exe`, "", ".", "..", "./gh", "a/b", "/a/../b", "/a//b", "/", "C:t", " gh", "g\x00h", "\xff", "g\u0085h"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, c string) {
+		if got, want := ValidGrantCommand(c), modelCommand(c); got != want {
+			t.Fatalf("ValidGrantCommand(%q) = %v, the model says %v", c, got, want)
+		}
+	})
 }
