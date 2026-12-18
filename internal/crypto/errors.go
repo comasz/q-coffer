@@ -124,6 +124,22 @@ var (
 	// has no item id, its version number is below 1 or its time is before 1970.
 	ErrBadItemRecord = errors.New("this item version is not complete: it needs an item id, a version number from 1 and a time; if it was read from storage, the stored record is damaged")
 
+	// ErrBadGrant means a grant is not complete or not well formed: it names no
+	// item or agent, has a serial below 1, has an expiry that is not after the
+	// time it was issued (or an expiry together with "no expiry"), or lists a
+	// host or a command that is not written the one way q-coffer accepts, or
+	// lists them out of order or twice. If it was read from storage, the stored
+	// grant is damaged.
+	ErrBadGrant = errors.New("this grant is not complete or not written correctly: it needs an agent, an item, a serial from 1, an expiry after the time it was issued (or no expiry), and hosts and commands that are plain, lower-case names in order; if it was read from storage, the stored grant is damaged")
+
+	// ErrGrantExpired means the grant is genuine but its time is over.
+	ErrGrantExpired = errors.New("this grant has expired: the owner has to give the agent access again")
+
+	// ErrGrantNotYetValid means the grant says it was issued later than the
+	// clock allows for, which a grant from a device with a clock far ahead, or a
+	// forged one, would.
+	ErrGrantNotYetValid = errors.New("this grant is dated in the future: check the clock on this machine and on the owner's device")
+
 	// ErrSignFailed means signing failed for a reason that should not happen,
 	// and nothing was produced. This includes a signature that did not check out
 	// when it was tried before being handed over.

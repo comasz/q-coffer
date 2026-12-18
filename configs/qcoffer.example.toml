@@ -10,6 +10,9 @@ listen = '127.0.0.1:8443'
 # Lifetime of a new agent grant, and the longest one the app offers.
 default_expiry = '8h0m0s'
 max_expiry = '720h0m0s'
+# The most hosts, and the most programs, one grant may name (1 to 64).
+max_hosts = 16
+max_commands = 16
 
 [pairing]
 # A pairing code expires after this long and is never reused.

@@ -94,6 +94,17 @@
 // constant that says what went wrong in plain language and contains none of the
 // data.
 //
+// # Grants
+//
+// [SignGrant] and [VerifyGrant] are the owner's permission for one agent to use
+// one item: who (the hash of the agent's key), what (an item id), how (the hosts
+// and programs, reveal, ask every time), until when, and which in a series (the
+// serial). The signed bytes have fixed fields and length-prefixed lists, and what
+// a host or a program may look like is strict, so one grant has one spelling.
+// [VerifyGrant] cannot be called without the time, so the expiry cannot be
+// forgotten. It does not say a grant is the newest or who is asking: the caller
+// keeps the highest serial it has seen and has the agent prove its key.
+//
 // # Splitting and combining
 //
 // [Split] divides a secret into [Share] objects, any threshold of which give it
