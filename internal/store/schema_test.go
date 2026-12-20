@@ -104,6 +104,15 @@ func TestSchemaIsPinned(t *testing.T) {
 	}
 	sort.Strings(got)
 	want := []string{
+		"grants.agent BLOB",     // SHA-512 of the agent's verifying key
+		"grants.item_id BLOB",   // opaque id of the item
+		"grants.serial INTEGER", // 1, 2, 3 ...; the highest is the current grant
+		"grants.issued_at INTEGER",
+		"grants.expires_at INTEGER", // 0 with the no-expiry flag
+		"grants.flags INTEGER",      // reveal, ask every time, no expiry
+		"grants.hosts BLOB",         // the host names the secret may be sent to, as bytes
+		"grants.commands BLOB",      // the programs it may be given to, as bytes
+		"grants.signature BLOB",     // the owner's signature on the grant
 		"item_versions.created_at INTEGER",
 		"item_versions.item_id BLOB",    // opaque id of the item
 		"item_versions.metadata BLOB",   // sealed: name, note
