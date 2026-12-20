@@ -14,6 +14,9 @@ import (
 // short record), not a setting: the settings can only set a lower limit.
 const MaxGrantList = 64
 
+// AgentHashSize is the size of [Grant.Agent], the hash of an agent's key.
+const AgentHashSize = sha512.Size
+
 // Grant is the owner's permission for one agent to use one item, in the way and
 // for the time it says. The owner signs it with [SignGrant]; the vault and the
 // agent's helper check it with [VerifyGrant] before they hand out or use the
@@ -28,7 +31,7 @@ type Grant struct {
 	ItemID [ItemIDSize]byte
 	// Agent identifies the agent by its signing key, as [AgentKeyHash] gives it.
 	// The agent proves it is that agent by signing its requests with the key.
-	Agent [sha512.Size]byte
+	Agent [AgentHashSize]byte
 	// Serial numbers the grants the owner has made for this agent and this item:
 	// 1 for the first, then 2, 3 and so on, and a replacement, a narrower one
 	// too, always has a higher number. A reader that remembers the highest
