@@ -33,6 +33,8 @@ var parserFuzzers = map[string]string{
 	"Verify":                     "FuzzVerify",
 	"VerifyItemRecord":           "FuzzVerifyItemRecord",
 	"VerifyGrant":                "FuzzVerifyGrant",
+	"VerifyAuditEntry":           "FuzzVerifyAuditEntry",
+	"AuditEntryHash":             "FuzzAuditEntryHash",
 	"ValidGrantHost":             "FuzzValidGrantHost",
 	"ValidGrantCommand":          "FuzzValidGrantCommand",
 	"Open":                       "FuzzOpen",

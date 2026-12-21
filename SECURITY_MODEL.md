@@ -15,7 +15,7 @@ q-coffer keeps secrets for one person or a small team and lets their AI agents u
 | A prompt injection tells an agent to leak a key | Agents use secrets without seeing them. Values are put into requests only towards the hosts allowed for that secret, and scrubbed from any output the agent reads. |
 | An agent's config file is pushed to a public repo | Agent configs contain no secret. Each agent proves who it is with its own private key, kept in the operating system's keychain. There are no bearer API keys to leak. |
 | A laptop with an unlocked session is stolen | Break-glass passwords still need a fresh phone approval. The owner can lock the vault and revoke every agent from any other device. |
-| Someone tampers with the history of who accessed what | The audit log is append-only, hash-chained and signed with ML-DSA. `qcoffer audit verify` detects any change. |
+| Someone tampers with the history of who accessed what | Every entry of the audit log is signed by the server with ML-DSA and carries the hash of the entry before it, and the vault takes only the entry that is next in line. `qcoffer audit verify`, given the server's public key, finds any entry that was changed, moved, repeated or removed from the middle, and names it. It cannot find, by itself, that the newest entries were cut off, or that someone with the server's own key rewrote the log: both leave a log that is still a good chain. A reader that keeps the newest entry's number and hash from one check and passes it to the next (`--head`) finds both. |
 
 ## What q-coffer does not protect against
 

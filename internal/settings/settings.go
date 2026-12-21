@@ -53,6 +53,7 @@ type Settings struct {
 	Requests   Requests   `toml:"requests"`
 	Limits     Limits     `toml:"limits"`
 	Store      Store      `toml:"store"`
+	Audit      Audit      `toml:"audit"`
 	BreakGlass BreakGlass `toml:"break_glass"`
 	Hints      []Hint     `toml:"format_hints"`
 }
@@ -82,6 +83,10 @@ type Grants struct {
 // fact about the format (the same number is crypto.MaxGrantList, which this
 // package must not import), not a setting.
 const maxGrantList = 64
+
+// maxAuditPage is the most audit entries one page of the log may hold, which
+// keeps the memory of a check bounded whatever the file says.
+const maxAuditPage = 100000
 
 // Pairing controls agent pairing requests.
 type Pairing struct {
@@ -115,6 +120,14 @@ type Store struct {
 	BusyTimeout Duration `toml:"busy_timeout"`
 }
 
+// Audit controls how the audit log is read.
+type Audit struct {
+	// PageSize is how many entries of the audit log are read and checked at a
+	// time when the whole log is verified, so that a long log is never held in
+	// memory at once. It changes nothing about what is checked.
+	PageSize int `toml:"page_size"`
+}
+
 // BreakGlass holds the defaults for break-glass items.
 type BreakGlass struct {
 	ShowFor       Duration `toml:"show_for"`
@@ -144,6 +157,7 @@ func Default() Settings {
 			MaxRecipients:    32,
 		},
 		Store: Store{BusyTimeout: Duration(5 * time.Second)},
+		Audit: Audit{PageSize: 500},
 		BreakGlass: BreakGlass{
 			ShowFor:       Duration(time.Minute),
 			WaitingPeriod: 0,
@@ -238,6 +252,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Store.BusyTimeout <= 0 {
 		return errors.New("store.busy_timeout must be longer than zero")
+	}
+	if s.Audit.PageSize < 1 || s.Audit.PageSize > maxAuditPage {
+		return fmt.Errorf("audit.page_size must be between 1 and %d", maxAuditPage)
 	}
 	for name, v := range map[string]int{
 		"limits.max_secret_bytes":         s.Limits.MaxSecretBytes,

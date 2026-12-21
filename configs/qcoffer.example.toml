@@ -39,6 +39,11 @@ max_recipients = 32
 # How long a database call waits for a lock before it fails with "database is busy".
 busy_timeout = '5s'
 
+[audit]
+# How many audit entries `qcoffer audit verify` reads and checks at a time. It
+# changes how much memory the check uses, never what it checks.
+page_size = 500
+
 [break_glass]
 # How long a revealed break-glass value stays on screen.
 show_for = '1m0s'

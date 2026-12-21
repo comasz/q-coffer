@@ -266,7 +266,38 @@ Browser sessions for the owner use a passkey login and a short-lived session coo
 
 ## Audit chain
 
-Each audit entry holds a sequence number, the time, the actor (owner, agent or device id), the action, the item id (never the name or value), the result, and the SHA-512 hash of the previous entry. The server signs each entry with ML-DSA-65. A signed agent request is kept with the entry it caused. `qcoffer audit verify` checks every hash and signature from the first entry.
+Each audit entry says who did what to which item, with what result, and names the entry before it by hash. The server signs each entry with ML-DSA-65 for the purpose `q-coffer/v1/audit`, with the key it made on its first start. `qcoffer audit verify` checks every number, hash and signature from the first entry.
+
+**The entry.** An entry has a sequence number (1, 2, 3 with no gaps), the time the server made it, the actor (a kind, and the id of the actor's key entry), an action and a result (numbers from the audit package's list, never 0), the item id or zeros, the SHA-512 hash of the signed request that caused it or zeros, the link to the entry before it, and a host and a program if there are any. It has no place for a name, a note or a value: an item is its random id, and the only text is a host or a program written as in a grant (the server sees both anyway, because it checks them against the grant). A signed agent request is kept with the entry it caused: the entry holds the request's hash, so the pair cannot be swapped unnoticed (the server's store of requests is not built yet).
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | The record format, 1 |
+| 1 | 1 | The kind of record, 3 (the item record is 1 and the grant 2) |
+| 2 | 8 | The sequence number, big endian |
+| 10 | 8 | The time, in seconds since 1970, big endian |
+| 18 | 1 | The kind of actor: 1 owner, 2 agent, 3 device, 4 server |
+| 19 | 16 | The actor: the id of its key entry, all zeros for the server and for no other kind |
+| 35 | 2 | The action, big endian |
+| 37 | 1 | The result |
+| 38 | 16 | The item id, or zeros |
+| 54 | 64 | The request hash, or zeros |
+| 118 | 64 | The link: the hash of the entry before, all zeros in entry 1 and never in any other |
+| 182 | 1 + n | The host: its length, then its bytes (0 for none) |
+| | 1 + m | The program: its length, then its bytes (0 for none) |
+
+Everything but the last two fields has a fixed size and place, and each of those is written after its own length, so a byte cannot move from the host to the program without changing the signed bytes (a test tries exactly that). Signing refuses an entry that is not whole: a number below 1 or above the largest the store can keep, a time before 1970, no action or no result, no actor kind or an unknown one, an actor id that is zero for anyone but the server or not zero for the server, a link in entry 1 or no link in a later entry, and a host or program that a grant would refuse.
+
+**The link.** The hash that the next entry carries is SHA-512 of the label `q-coffer/v1/audit-link` and a zero byte, the signed bytes of the entry and its signature. The label keeps it from ever equalling another hash q-coffer makes of the same bytes. The signature is inside the hash on purpose: ML-DSA signatures are randomised, so one entry has many valid signatures, and a link that left the signature out would let someone swap in another valid one. With it, each entry pins the exact signature of the one before.
+
+**What a check does.** The reader walks the log from entry 1. For each entry it checks the signature with the server's verifying key (which must come from where the reader already trusts, never from the log), that the number is one more than the entry before, and that the link equals the hash of the entry before. Any entry that was changed (any field), moved, repeated, removed from the middle or the front, or signed by another key breaks one of the three. The vault also checks the end of the log whenever something is written: the newest entry, the one before it and the first entry must all check out, and the new entry must be exactly the next in line, so a log whose end was forged does not grow past the forgery.
+
+**What it does not say, and what covers it.** A chain cannot show how long it was meant to be, and it cannot tell the server's own history from a rewrite by someone who holds the server's key:
+
+- Someone who removes the newest entries leaves a log that is still a good chain.
+- Someone who holds the server's signing key (a compromised running server) can rewrite the log from any entry on, with every number, link and signature right.
+
+Both are found only by a reader that kept the head, the number and hash of the newest entry, from an earlier check: if the log has fewer entries, or has the entry with another hash, it is not the log that was checked. `qcoffer audit verify` prints the head and takes it back with `--head`. A reader that never kept one gets no protection from these two, and the tool says so every time it runs without one. A log cut at its end can even be written onto again from the entry it was cut at, and checks out; only the kept head tells the two histories apart. The time in an entry is the server's word: the signature shows who said it, not that its clock was right. Not built yet: an owner-signed checkpoint of the head, so that the owner's devices keep heads for the owner and a rewrite with the server's key is found without anyone having to remember a line.
 
 ## Formats and versioning
 
@@ -286,7 +317,7 @@ Each audit entry holds a sequence number, the time, the actor (owner, agent or d
 
 ## Rules for crypto code
 
-- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `CheckSealed` (the outer shape of a sealed message, for places that hold no key), `AgeFile` (for exports), `RandomBytes` (identifiers and nonces, 1 to 1024 bytes; keys are made by their own constructors), `Sign`, `Verify`, `SignItemRecord`, `VerifyItemRecord` (the signed record of a stored item version), `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
+- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `CheckSealed` (the outer shape of a sealed message, for places that hold no key), `AgeFile` (for exports), `RandomBytes` (identifiers and nonces, 1 to 1024 bytes; keys are made by their own constructors), `Sign`, `Verify`, `SignItemRecord`, `VerifyItemRecord` (the signed record of a stored item version), `SignAuditEntry`, `VerifyAuditEntry`, `AuditEntryHash` (an entry of the audit log and its link), `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
 - Banned everywhere: `crypto/md5`, `crypto/sha1` (except inside the TOTP library), `crypto/des`, `crypto/rc4`, `crypto/rsa`, `crypto/dsa`, `crypto/elliptic`, and `math/rand` outside tests.
 - Every function in `internal/crypto` has tests, including tampering tests (a changed byte must fail), wrong-key tests, and fuzz tests for every parser. A test keeps the last one true: every exported function that takes bytes or text must be listed in `parsers_test.go`, either with the fuzz target that feeds it and calls it, or as a function that only writes.
 - Secret material is wiped from memory when no longer needed, where Go allows it. Secrets are never converted to strings for logging or errors.

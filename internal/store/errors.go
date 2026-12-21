@@ -24,6 +24,14 @@ var (
 	// not match it: it was changed, moved to another item, number or agent, or
 	// never made by the owner. Treat the stored copy as forged or damaged.
 	ErrBadSignature = errors.New("store: the owner's signature does not match this, so it was not used: it was changed, moved or made up")
+	// ErrBadAuditSignature means the server's signature on an entry of the audit
+	// log does not match it: the entry was changed, or never made by the server.
+	// Treat the log as forged or damaged.
+	ErrBadAuditSignature = errors.New("store: the server's signature does not match this audit entry, so it was not used: the entry was changed or made up")
+	// ErrAuditChain means the audit log does not hold together: an entry is
+	// missing, out of order, or does not follow the one before it. Something
+	// removed, moved or changed entries.
+	ErrAuditChain = errors.New("the audit log was changed: entries are missing, out of order or no longer follow each other")
 	// ErrInvalid means the caller gave the store something it must never keep.
 	ErrInvalid = errors.New("store: invalid record")
 )
