@@ -113,6 +113,18 @@ func TestSchemaIsPinned(t *testing.T) {
 		"grants.hosts BLOB",         // the host names the secret may be sent to, as bytes
 		"grants.commands BLOB",      // the programs it may be given to, as bytes
 		"grants.signature BLOB",     // the owner's signature on the grant
+		"audit_entries.seq INTEGER", // 1, 2, 3 ... with no gaps
+		"audit_entries.created_at INTEGER",
+		"audit_entries.actor_kind INTEGER", // owner, agent, device, server
+		"audit_entries.actor BLOB",         // the id of the actor's key entry, or zeros for the server
+		"audit_entries.action INTEGER",     // a number from the audit package's list
+		"audit_entries.result INTEGER",
+		"audit_entries.item_id BLOB",   // opaque id of the item, or zeros
+		"audit_entries.request BLOB",   // hash of the signed request that caused it, or zeros
+		"audit_entries.prev BLOB",      // hash of the entry before, zeros in entry 1
+		"audit_entries.host BLOB",      // the host an agent used, as bytes, or empty
+		"audit_entries.command BLOB",   // the program an agent ran, as bytes, or empty
+		"audit_entries.signature BLOB", // the server's signature on the entry
 		"item_versions.created_at INTEGER",
 		"item_versions.item_id BLOB",    // opaque id of the item
 		"item_versions.metadata BLOB",   // sealed: name, note
