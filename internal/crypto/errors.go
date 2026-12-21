@@ -140,6 +140,13 @@ var (
 	// forged one, would.
 	ErrGrantNotYetValid = errors.New("this grant is dated in the future: check the clock on this machine and on the owner's device")
 
+	// ErrBadAuditEntry means an entry of the audit log is not complete or not
+	// well formed: its number is below 1, or its time is negative, or it has no
+	// action or result, or its actor is missing (or, for the server, named), or
+	// its link to the entry before it is missing (or, for the first entry, not
+	// empty), or its host or program is not a plain name.
+	ErrBadAuditEntry = errors.New("this audit entry is not complete or not written correctly: it needs a number from 1, a time, an actor, an action, a result and a link to the entry before it (the first entry has none), and a host or program that is a plain, lower-case name; if it was read from storage, the stored entry is damaged")
+
 	// ErrSignFailed means signing failed for a reason that should not happen,
 	// and nothing was produced. This includes a signature that did not check out
 	// when it was tried before being handed over.
