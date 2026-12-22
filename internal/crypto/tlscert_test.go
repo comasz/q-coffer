@@ -1,6 +1,7 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
@@ -431,4 +432,43 @@ func TestTheTLSKeyIsNotLeftInTheCertificateValue(t *testing.T) {
 	if s := strings.ToLower(fmt.Sprint(cert.PrivateKey)); strings.Contains(s, "seed") {
 		t.Fatalf("the signer prints as %q", s)
 	}
+}
+
+// FuzzTLSCertificate feeds any bytes as a stored certificate. Whatever they
+// are: no panic; a refusal is one of the package's own errors, and a certificate
+// that is accepted is exactly the bytes given, made for the key, for a server
+// only, and checks again.
+func FuzzTLSCertificate(f *testing.F) {
+	key := newTLSTestKey(f)
+	good := newTestCertificate(f, key)
+	other := newTestCertificate(f, newTLSTestKey(f))
+	for _, seed := range [][]byte{
+		good, other, good[:len(good)-1], append(append([]byte(nil), good...), 0), append(append([]byte(nil), good...), good...),
+		flipBit(good, 4, 0), flipBit(good, len(good)-1, 0), flipBit(good, len(good)/2, 3), nil, {}, {0x30, 0x00}, {0x30, 0x82, 0xff, 0xff},
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		cert, err := TLSCertificate(key, data, certNow.Add(time.Hour))
+		if err != nil {
+			if !errors.Is(err, ErrBadCertificate) && !errors.Is(err, ErrCertificateExpired) {
+				t.Fatalf("error is not one of the package's own: %v", err)
+			}
+			if len(cert.Certificate) != 0 || cert.PrivateKey != nil {
+				t.Fatal("a refused certificate must be empty")
+			}
+			return
+		}
+		if len(cert.Certificate) != 1 || !bytes.Equal(cert.Certificate[0], data) {
+			t.Fatal("what was accepted is not what was given")
+		}
+		pub, ok := cert.Leaf.PublicKey.(*mldsa.PublicKey)
+		if !ok || cert.Leaf.IsCA || len(cert.Leaf.ExtKeyUsage) != 1 || cert.Leaf.ExtKeyUsage[0] != x509.ExtKeyUsageServerAuth ||
+			!pub.Equal(key.loadKey().PublicKey()) {
+			t.Fatal("accepted a certificate that is not a server certificate for the key")
+		}
+		if _, err := TLSCertificate(key, data, certNow.Add(time.Hour)); err != nil {
+			t.Fatalf("an accepted certificate does not check again: %v", err)
+		}
+	})
 }
