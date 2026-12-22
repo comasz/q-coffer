@@ -47,28 +47,45 @@ func TestParseOverridesAndKeepsDefaults(t *testing.T) {
 
 func TestParseRefusals(t *testing.T) {
 	cases := map[string]string{
-		"unknown key":        "[grants]\ndefault_expirey = \"1h\"\n",
-		"unknown table":      "[mystery]\nx = 1\n",
-		"bad duration":       "[grants]\ndefault_expiry = \"soon\"\n",
-		"public in personal": "[server]\nlisten = \"0.0.0.0:8443\"\n",
-		"hostname personal":  "[server]\nlisten = \"example.com:8443\"\n",
-		"bad mode":           "[server]\nmode = \"cloud\"\n",
-		"no port":            "[server]\nlisten = \"127.0.0.1\"\n",
-		"zero expiry":        "[grants]\ndefault_expiry = \"0s\"\n",
-		"max below default":  "[grants]\nmax_expiry = \"1h\"\n",
-		"no hosts allowed":   "[grants]\nmax_hosts = 0\n",
-		"too many hosts":     "[grants]\nmax_hosts = 65\n",
-		"no commands":        "[grants]\nmax_commands = 0\n",
-		"too many commands":  "[grants]\nmax_commands = 65\n",
-		"short nonce":        "[requests]\nnonce_ttl = \"60s\"\n",
-		"no busy timeout":    "[store]\nbusy_timeout = \"0s\"\n",
-		"no audit page":      "[audit]\npage_size = 0\n",
-		"huge audit page":    "[audit]\npage_size = 100001\n",
-		"zero limit":         "[limits]\nmax_secret_bytes = 0\n",
-		"too many seals":     "[limits]\nmax_recipients = 1025\n",
-		"short code":         "[pairing]\ncode_digits = 4\n",
-		"hint with url":      "[[format_hints]]\nprefix = \"x-\"\nhost = \"https://example.com\"\n",
-		"syntax":             "[grants\n",
+		"unknown key":         "[grants]\ndefault_expirey = \"1h\"\n",
+		"unknown table":       "[mystery]\nx = 1\n",
+		"bad duration":        "[grants]\ndefault_expiry = \"soon\"\n",
+		"public in personal":  "[server]\nlisten = \"0.0.0.0:8443\"\n",
+		"hostname personal":   "[server]\nlisten = \"example.com:8443\"\n",
+		"bad mode":            "[server]\nmode = \"cloud\"\n",
+		"no port":             "[server]\nlisten = \"127.0.0.1\"\n",
+		"zero expiry":         "[grants]\ndefault_expiry = \"0s\"\n",
+		"max below default":   "[grants]\nmax_expiry = \"1h\"\n",
+		"no hosts allowed":    "[grants]\nmax_hosts = 0\n",
+		"too many hosts":      "[grants]\nmax_hosts = 65\n",
+		"no commands":         "[grants]\nmax_commands = 0\n",
+		"too many commands":   "[grants]\nmax_commands = 65\n",
+		"short nonce":         "[requests]\nnonce_ttl = \"60s\"\n",
+		"no busy timeout":     "[store]\nbusy_timeout = \"0s\"\n",
+		"no header timeout":   "[server]\nheader_timeout = \"0s\"\n",
+		"no request timeout":  "[server]\nrequest_timeout = \"0s\"\n",
+		"no idle timeout":     "[server]\nidle_timeout = \"-1s\"\n",
+		"no shutdown time":    "[server]\nshutdown_timeout = \"0s\"\n",
+		"header after body":   "[server]\nheader_timeout = \"1m\"\nrequest_timeout = \"30s\"\n",
+		"no names":            "[server]\nnames = []\n",
+		"too many names":      "[server]\nnames = [\"a1.example.com\",\"a2.example.com\",\"a3.example.com\",\"a4.example.com\",\"a5.example.com\",\"a6.example.com\",\"a7.example.com\",\"a8.example.com\",\"a9.example.com\",\"a10.example.com\",\"a11.example.com\",\"a12.example.com\",\"a13.example.com\",\"a14.example.com\",\"a15.example.com\",\"a16.example.com\",\"a17.example.com\"]\n",
+		"name with port":      "[server]\nnames = [\"example.com:8443\"]\n",
+		"wildcard name":       "[server]\nnames = [\"*.example.com\"]\n",
+		"name with a space":   "[server]\nnames = [\"a b.example.com\"]\n",
+		"empty name":          "[server]\nnames = [\"\"]\n",
+		"name with two dots":  "[server]\nnames = [\"a..example.com\"]\n",
+		"name with a slash":   "[server]\nnames = [\"example.com/x\"]\n",
+		"tiny headers":        "[server]\nmax_header_bytes = 1023\n",
+		"huge headers":        "[server]\nmax_header_bytes = 1048577\n",
+		"no certificate":      "[server]\ncertificate_valid_for = \"0s\"\n",
+		"ancient certificate": "[server]\ncertificate_valid_for = \"87601h\"\n",
+		"no audit page":       "[audit]\npage_size = 0\n",
+		"huge audit page":     "[audit]\npage_size = 100001\n",
+		"zero limit":          "[limits]\nmax_secret_bytes = 0\n",
+		"too many seals":      "[limits]\nmax_recipients = 1025\n",
+		"short code":          "[pairing]\ncode_digits = 4\n",
+		"hint with url":       "[[format_hints]]\nprefix = \"x-\"\nhost = \"https://example.com\"\n",
+		"syntax":              "[grants\n",
 	}
 	for name, in := range cases {
 		if _, err := Parse([]byte(in)); err == nil {
@@ -132,5 +149,18 @@ func TestHintFor(t *testing.T) {
 	}
 	if _, ok := d.HintFor("test-value-not-a-real-secret"); ok {
 		t.Error("unexpected hint")
+	}
+}
+
+func TestServerSettingsAcceptTheirEdges(t *testing.T) {
+	for name, in := range map[string]string{
+		"longest certificate": "[server]\ncertificate_valid_for = \"87600h\"\n",
+		"smallest headers":    "[server]\nmax_header_bytes = 1024\n",
+		"largest headers":     "[server]\nmax_header_bytes = 1048576\n",
+		"header equals body":  "[server]\nheader_timeout = \"30s\"\nrequest_timeout = \"30s\"\n",
+	} {
+		if _, err := Parse([]byte(in)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

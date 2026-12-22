@@ -105,6 +105,18 @@
 // forgotten. It does not say a grant is the newest or who is asking: the caller
 // keeps the highest serial it has seen and has the agent prove its key.
 //
+// # The server's TLS certificate
+//
+// [NewTLSCertificate] makes the one certificate the server's TLS listener uses:
+// self-signed, for a server only, with an ML-DSA-65 key, so that what proves the
+// server is who it says is post-quantum as well as the key exchange. A client
+// trusts it by holding the certificate itself, not through an authority.
+// [TLSCertificate] checks a stored certificate against its key and the time and
+// refuses anything that is not exactly what NewTLSCertificate makes. The result
+// signs through the [SigningKey], so destroying the key stops the handshakes.
+// The TLS key is a key of its own: the audit key and the owner's key are never
+// used for it.
+//
 // # Splitting and combining
 //
 // [Split] divides a secret into [Share] objects, any threshold of which give it

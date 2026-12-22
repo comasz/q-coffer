@@ -41,6 +41,7 @@ var parserFuzzers = map[string]string{
 	"AgeFile":                    "FuzzAgeFile",
 	"CheckSealed":                "FuzzCheckSealed",
 	"Combine":                    "FuzzCombine",
+	"TLSCertificate":             "FuzzTLSCertificate",
 }
 
 // notParsers are the exported functions that take bytes, text or shares and read

@@ -51,11 +51,33 @@ qcoffer http --secret NAME https://api.example.com/...
 qcoffer mcp                  # the MCP server for agents
 qcoffer import .env          # import from a .env file
 qcoffer export DIR           # encrypted backup as age files
+qcoffer serve                # start the vault's server (see below)
 qcoffer audit verify         # check the audit chain (see below)
 qcoffer lock                 # refuse all agent requests until unlocked
 ```
 
 Secret values are never accepted as command-line arguments, because they would end up in shell history.
+
+**`qcoffer serve`** starts the server:
+
+```
+qcoffer serve --vault vault.db [--data-dir DIR] [--config qcoffer.toml]
+```
+
+It listens on `server.listen` (`127.0.0.1:8443` by default) over TLS 1.3 with the hybrid key exchange only, as described in [01-crypto-spec.md](01-crypto-spec.md#transport-tls), and stops cleanly on Ctrl-C: requests that are being answered finish for up to `server.shutdown_timeout`. It makes the vault file if there is none. The API has one route so far, `GET /v1/health`, which answers `{"status":"ok","api":1}`; every other address answers 404 or 405 in plain language, and no answer repeats what the client sent. Slow clients are let go after `server.header_timeout`, `server.request_timeout` and `server.idle_timeout`; a request larger than `limits.max_request_bytes`, or headers larger than `server.max_header_bytes`, are refused.
+
+**The server's folder.** Its keys and certificate are in `--data-dir` (by default a folder called `server` next to the vault file), made with mode 0700; a folder that other users can open is refused.
+
+| File | Holds | Keep it |
+| --- | --- | --- |
+| `server-signing.key` | The private key that signs the audit log (mode 0600) | Back it up. It is never printed or copied anywhere. |
+| `server-signing.pub` | Its public half, as one line of text | Copy it to a place that is **not this computer**, and give it to `qcoffer audit verify` |
+| `tls.key` | The private key of the TLS certificate (mode 0600), a key of its own | Never copy it |
+| `tls.crt` | The server's certificate (public, PEM) | Give it to whatever connects, which trusts the server by it |
+
+The first start makes the two keys and the certificate and says so. After that nothing is made again on its own. A key file that is damaged, or that is gone while what was made for it is still there, stops the server with a message that says what to restore, because a new key would silently break the check of the old log (and everything that trusts the old certificate). A certificate that is expired, is for another key, or lacks a name in `server.names` is refused the same way; the message says to remove `tls.crt` and `tls.key` to make new ones, and that whatever connects must be given the new certificate. A missing `tls.crt` with its key still there is simply made again.
+
+**The audit log.** Before the server answers its first request it writes a `started` entry, and when it is stopped in an orderly way it writes `stopped` (or `stopped` with the result "it did not work" if the listener failed). If the log cannot be written, because the vault is locked by something else, because the log's end does not check out, or because the signing key is not the one that wrote it, the server does not start. A server with a freshly made key cannot go on with a log that another key wrote. A crash or a power cut leaves no `stopped` entry, which is how an unclean stop shows in the log.
 
 **`qcoffer audit verify`** checks the audit log of a vault from its first entry and exits 0 if it checks out, 1 if it does not (or the vault or key could not be read), and 2 for a mistake in the command line:
 

@@ -33,6 +33,9 @@ const (
 	BreakGlassCancelled Action = 52 // the owner cancelled during the waiting period
 	BreakGlassOpened    Action = 53 // the item was shown, once
 	BreakGlassDrill     Action = 54 // a practice run of the whole flow
+
+	ServerStarted Action = 60 // the server began answering
+	ServerStopped Action = 61 // the server stopped answering in an orderly way
 )
 
 // actionText is what each action says, as a short phrase that follows the name
@@ -58,6 +61,8 @@ var actionText = map[Action]string{
 	BreakGlassCancelled: "cancelled opening a break-glass item",
 	BreakGlassOpened:    "opened a break-glass item",
 	BreakGlassDrill:     "ran a break-glass drill",
+	ServerStarted:       "started",
+	ServerStopped:       "stopped",
 }
 
 // Known reports whether this version knows the action.
