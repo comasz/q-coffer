@@ -788,3 +788,61 @@ func TestAnIdleConnectionIsClosedAndASlowBodyIsCutOff(t *testing.T) {
 		}
 	})
 }
+
+func TestTheClientConfigTrustsOneCertificateAndOneKeyExchange(t *testing.T) {
+	r := start(t, nil, nil)
+	certPEM := pemOf(r.cert.Certificate[0])
+	cfg, err := ClientTLSConfig(certPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.CurvePreferences) != 1 || cfg.CurvePreferences[0] != tls.X25519MLKEM768 || cfg.MinVersion != tls.VersionTLS13 || cfg.MaxVersion != tls.VersionTLS13 || cfg.InsecureSkipVerify {
+		t.Fatalf("config %+v", cfg)
+	}
+	cfg.ServerName = "localhost"
+	conn, err := r.dial(t, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn.ConnectionState().CurveID != tls.X25519MLKEM768 {
+		t.Fatal("not the hybrid key exchange")
+	}
+
+	t.Run("another server's certificate", func(t *testing.T) {
+		other := start(t, nil, nil)
+		c2, _ := ClientTLSConfig(pemOf(other.cert.Certificate[0]))
+		c2.ServerName = "localhost"
+		if _, err := r.dial(t, c2); err == nil {
+			t.Fatal("trusted a server it has no certificate for")
+		}
+	})
+
+	t.Run("a server that cannot do the hybrid key exchange", func(t *testing.T) {
+		ts := httptest.NewUnstartedServer(http.NotFoundHandler())
+		ts.TLS = &tls.Config{Certificates: []tls.Certificate{r.cert}, CurvePreferences: []tls.CurveID{tls.X25519}}
+		ts.StartTLS()
+		defer ts.Close()
+		c3, _ := ClientTLSConfig(certPEM)
+		c3.ServerName = "localhost"
+		if conn, err := tls.Dial("tcp", ts.Listener.Addr().String(), c3); err == nil {
+			_ = conn.Close()
+			t.Fatal("the client used a classical key exchange")
+		}
+	})
+
+	for name, in := range map[string][]byte{
+		"empty": nil, "text": []byte("test-value-not-a-certificate"), "two": append(append([]byte(nil), certPEM...), certPEM...),
+		"trailing": append(append([]byte(nil), certPEM...), "x"...), "wrong type": bytes.ReplaceAll(certPEM, []byte("CERTIFICATE"), []byte("PRIVATE KEY")),
+		"cut": certPEM[:len(certPEM)/2],
+	} {
+		if _, err := ClientTLSConfig(in); !errors.Is(err, ErrBadServerCertificate) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	a, _ := ClientTLSConfig(certPEM)
+	b, _ := ClientTLSConfig(certPEM)
+	a.CurvePreferences[0] = tls.X25519
+	if b.CurvePreferences[0] != tls.X25519MLKEM768 {
+		t.Fatal("two client configurations share their curve list")
+	}
+}

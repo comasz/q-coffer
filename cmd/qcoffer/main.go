@@ -37,6 +37,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "qcoffer %s\n", version)
 		return 0
+	case "serve":
+		return runServe(ctx, args[1:], stdout, stderr)
 	case "audit":
 		return runAudit(ctx, args[1:], stdout, stderr)
 	case "help", "--help", "-h":
@@ -57,6 +59,7 @@ Usage:
 
 Commands:
   audit     Check the audit log of a vault (audit verify)
+  serve     Start the vault's server
   version   Print the version
   help      Show this help
 `)
