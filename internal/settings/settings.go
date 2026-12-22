@@ -64,6 +64,23 @@ type Server struct {
 	Mode string `toml:"mode"`
 	// Listen is the host:port the vault listens on.
 	Listen string `toml:"listen"`
+	// HeaderTimeout is how long a client has to send the start of a request,
+	// and RequestTimeout how long it has to send the whole of it and to take
+	// the answer. IdleTimeout is how long a connection that is waiting for its
+	// next request is kept. A slow or silent client cannot hold a connection
+	// open longer than these.
+	HeaderTimeout  Duration `toml:"header_timeout"`
+	RequestTimeout Duration `toml:"request_timeout"`
+	IdleTimeout    Duration `toml:"idle_timeout"`
+	// MaxHeaderBytes is the most the server reads for the headers of one
+	// request, from 1024 to 1048576. The library adds 4096 for the request line.
+	MaxHeaderBytes int `toml:"max_header_bytes"`
+	// ShutdownTimeout is how long a stopping server waits for requests that are
+	// being answered before it closes their connections.
+	ShutdownTimeout Duration `toml:"shutdown_timeout"`
+	// CertificateValidFor is how long the certificate the server makes for
+	// itself is valid, at most ten years.
+	CertificateValidFor Duration `toml:"certificate_valid_for"`
 }
 
 // Grants controls the default and the longest lifetime of an agent grant.
@@ -83,6 +100,11 @@ type Grants struct {
 // fact about the format (the same number is crypto.MaxGrantList, which this
 // package must not import), not a setting.
 const maxGrantList = 64
+
+// maxCertificateValidity is the longest the server's own certificate may be
+// valid for. It is the same number as crypto.MaxCertificateValidity, which this
+// package must not import; a test in internal/server keeps the two together.
+const maxCertificateValidity = 10 * 365 * 24 * time.Hour
 
 // maxAuditPage is the most audit entries one page of the log may hold, which
 // keeps the memory of a check bounded whatever the file says.
@@ -146,7 +168,16 @@ type Hint struct {
 // Default returns the documented defaults.
 func Default() Settings {
 	return Settings{
-		Server:   Server{Mode: ModePersonal, Listen: "127.0.0.1:8443"},
+		Server: Server{
+			Mode:                ModePersonal,
+			Listen:              "127.0.0.1:8443",
+			HeaderTimeout:       Duration(10 * time.Second),
+			RequestTimeout:      Duration(30 * time.Second),
+			IdleTimeout:         Duration(2 * time.Minute),
+			MaxHeaderBytes:      16 * 1024,
+			ShutdownTimeout:     Duration(10 * time.Second),
+			CertificateValidFor: Duration(365 * 24 * time.Hour),
+		},
 		Grants:   Grants{DefaultExpiry: Duration(8 * time.Hour), MaxExpiry: Duration(30 * 24 * time.Hour), MaxHosts: 16, MaxCommands: 16},
 		Pairing:  Pairing{Expiry: Duration(10 * time.Minute), CodeDigits: 6},
 		Requests: Requests{MaxClockSkew: Duration(time.Minute), NonceTTL: Duration(5 * time.Minute)},
@@ -227,6 +258,18 @@ func (s Settings) Validate() error {
 	}
 	if s.Server.Mode == ModePersonal && !isLoopback(host) {
 		return errors.New("server.listen must be a loopback address (such as 127.0.0.1) unless server.mode is \"server\"")
+	}
+	if s.Server.HeaderTimeout <= 0 || s.Server.RequestTimeout <= 0 || s.Server.IdleTimeout <= 0 || s.Server.ShutdownTimeout <= 0 {
+		return errors.New("server.header_timeout, request_timeout, idle_timeout and shutdown_timeout must be longer than zero")
+	}
+	if s.Server.MaxHeaderBytes < 1024 || s.Server.MaxHeaderBytes > 1<<20 {
+		return errors.New("server.max_header_bytes must be between 1024 and 1048576")
+	}
+	if s.Server.HeaderTimeout > s.Server.RequestTimeout {
+		return errors.New("server.header_timeout must not be longer than server.request_timeout")
+	}
+	if s.Server.CertificateValidFor <= 0 || time.Duration(s.Server.CertificateValidFor) > maxCertificateValidity {
+		return errors.New("server.certificate_valid_for must be longer than zero and at most ten years (87600h)")
 	}
 	if s.Grants.DefaultExpiry <= 0 {
 		return errors.New("grants.default_expiry must be longer than zero")
