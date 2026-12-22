@@ -72,7 +72,9 @@ func TestInteropOpenSSLClient(t *testing.T) {
 		"classical, any list": {"-tls1_3", "-groups", "X25519:P-256:P-384"},
 	} {
 		out := connect(extra...)
-		if strings.Contains(out, "Negotiated TLS1.3 group: ") || !strings.Contains(out, "alert") {
+		// A refused connection ends in an alert and has no cipher; some versions
+		// of the tool print "<NULL>" for the group, others print nothing.
+		if strings.Contains(out, "Cipher is TLS_") || !strings.Contains(out, "alert") {
 			t.Errorf("%s: the connection was not refused:\n%s", name, out)
 		}
 	}
