@@ -64,6 +64,11 @@ type Server struct {
 	Mode string `toml:"mode"`
 	// Listen is the host:port the vault listens on.
 	Listen string `toml:"listen"`
+	// Names are the host names and addresses the server's certificate is made
+	// for, and so the only ones it answers to. One to sixteen of them, each a
+	// plain host name or an address. Changing them after the certificate was
+	// made needs a new certificate.
+	Names []string `toml:"names"`
 	// HeaderTimeout is how long a client has to send the start of a request,
 	// and RequestTimeout how long it has to send the whole of it and to take
 	// the answer. IdleTimeout is how long a connection that is waiting for its
@@ -105,6 +110,11 @@ const maxGrantList = 64
 // valid for. It is the same number as crypto.MaxCertificateValidity, which this
 // package must not import; a test in internal/server keeps the two together.
 const maxCertificateValidity = 10 * 365 * 24 * time.Hour
+
+// maxServerNames is the most names the server's certificate can hold; the same
+// number as crypto.MaxCertificateNames, which this package must not import (a
+// test in internal/server keeps the two together).
+const maxServerNames = 16
 
 // maxAuditPage is the most audit entries one page of the log may hold, which
 // keeps the memory of a check bounded whatever the file says.
@@ -171,6 +181,7 @@ func Default() Settings {
 		Server: Server{
 			Mode:                ModePersonal,
 			Listen:              "127.0.0.1:8443",
+			Names:               []string{"localhost", "127.0.0.1", "::1"},
 			HeaderTimeout:       Duration(10 * time.Second),
 			RequestTimeout:      Duration(30 * time.Second),
 			IdleTimeout:         Duration(2 * time.Minute),
@@ -262,6 +273,14 @@ func (s Settings) Validate() error {
 	if s.Server.HeaderTimeout <= 0 || s.Server.RequestTimeout <= 0 || s.Server.IdleTimeout <= 0 || s.Server.ShutdownTimeout <= 0 {
 		return errors.New("server.header_timeout, request_timeout, idle_timeout and shutdown_timeout must be longer than zero")
 	}
+	if len(s.Server.Names) < 1 || len(s.Server.Names) > maxServerNames {
+		return fmt.Errorf("server.names must hold between 1 and %d names", maxServerNames)
+	}
+	for _, n := range s.Server.Names {
+		if !plainHostOrAddress(n) {
+			return errors.New("server.names must hold only plain host names (such as vault.example.com) and addresses, with no port, no wildcard and no spaces")
+		}
+	}
 	if s.Server.MaxHeaderBytes < 1024 || s.Server.MaxHeaderBytes > 1<<20 {
 		return errors.New("server.max_header_bytes must be between 1024 and 1048576")
 	}
@@ -350,4 +369,23 @@ func isLoopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// plainHostOrAddress reports whether s is an IP address or a host name made of
+// letters, digits, hyphens and dots only.
+func plainHostOrAddress(s string) bool {
+	if s == "" || len(s) > 253 {
+		return false
+	}
+	if ip := net.ParseIP(s); ip != nil {
+		return true
+	}
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '-', c == '.':
+		default:
+			return false
+		}
+	}
+	return !strings.HasPrefix(s, ".") && !strings.HasSuffix(s, ".") && !strings.Contains(s, "..")
 }

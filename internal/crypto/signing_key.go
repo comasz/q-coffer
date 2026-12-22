@@ -33,6 +33,10 @@ var (
 	_ encoding.TextMarshaler = (*SigningKey)(nil)
 )
 
+// SigningKeySize is the size of an exported signing key in bytes: the format
+// version, the algorithm and the 32-byte seed.
+const SigningKeySize = signingKeyLen
+
 // NewSigningKey generates a new signing key from the operating system's random
 // number generator.
 func NewSigningKey() (*SigningKey, error) {

@@ -5,6 +5,11 @@
 # "personal" listens on a loopback address only. "server" is for agents on other machines.
 mode = 'personal'
 listen = '127.0.0.1:8443'
+# The host names and addresses the server's certificate is made for, and the only
+# ones it answers to (1 to 16, no port and no wildcard). In server mode add the
+# name agents use, such as vault.example.com. A certificate that was already made
+# has to be made again for a new name.
+names = ['localhost', '127.0.0.1', '::1']
 # How long a client has to send the start of a request, the whole request and
 # take the answer, and how long an idle connection is kept. A slow or silent
 # client cannot hold a connection open longer than this.
