@@ -66,13 +66,23 @@ type running struct {
 // routes through routes before it listens.
 func start(t *testing.T, mutate func(*settings.Settings), routes func(*Server)) *running {
 	t.Helper()
+	return startWith(t, mutate, nil, routes)
+}
+
+// startWith is start with a change to the options the server is made from.
+func startWith(t *testing.T, mutate func(*settings.Settings), options func(*Options), routes func(*Server)) *running {
+	t.Helper()
 	set := testSettings()
 	if mutate != nil {
 		mutate(&set)
 	}
 	cert := testCertificate(t)
 	logs := &bytes.Buffer{}
-	srv, err := New(Options{Settings: set, Certificate: cert, Logger: slog.New(slog.NewTextHandler(logs, nil))})
+	opts := Options{Settings: set, Certificate: cert, Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	if options != nil {
+		options(&opts)
+	}
+	srv, err := New(opts)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

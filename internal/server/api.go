@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/comasz/q-coffer/internal/store"
 )
 
 // apiVersion is the version of the HTTP API the paths start with.
@@ -79,6 +81,31 @@ func (s *Server) routes() {
 		writeError(w, http.StatusNotFound, msgNotFound)
 	})
 	s.handle("/v1/health", methods{http.MethodGet: s.health})
+	s.handle("/v1/whoami", methods{http.MethodGet: s.signed(anyoneWhoSigns, s.whoami)})
+}
+
+// anyoneWhoSigns are the kinds of key that have a signing key: the owner's, an
+// agent's and a device's. The recovery and break-glass entries hold a recipient
+// only, and can sign nothing.
+var anyoneWhoSigns = []store.KeyKind{store.KeyOwner, store.KeyAgent, store.KeyDevice}
+
+// whoamiBody says which key a signed request was made with. It is the answer to
+// "am I connected, and as what?", and tells the holder of a key nothing it does
+// not know.
+type whoamiBody struct {
+	Key  string `json:"key"`
+	Kind string `json:"kind"`
+}
+
+func (s *Server) whoami(w http.ResponseWriter, _ *http.Request, c Caller) {
+	kind := "device"
+	switch c.Kind { //nolint:exhaustive // only these three kinds can sign
+	case store.KeyOwner:
+		kind = "owner"
+	case store.KeyAgent:
+		kind = "agent"
+	}
+	writeJSON(w, http.StatusOK, whoamiBody{Key: c.Key.String(), Kind: kind})
 }
 
 // healthBody is the answer to the health check. It says that the vault is up and
