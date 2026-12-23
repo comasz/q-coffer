@@ -36,6 +36,12 @@ const (
 
 	ServerStarted Action = 60 // the server began answering
 	ServerStopped Action = 61 // the server stopped answering in an orderly way
+
+	// Passkeys: the owner's login. For the first two the entry's item is the id of
+	// the passkey, and its actor the owner's key entry.
+	OwnerLoggedIn  Action = 70 // the owner logged in with a passkey (or somebody tried to)
+	PasskeyAdded   Action = 71 // the owner added a passkey
+	PasskeyRemoved Action = 72 // the owner removed a passkey
 )
 
 // actionText is what each action says, as a short phrase that follows the name
@@ -63,6 +69,9 @@ var actionText = map[Action]string{
 	BreakGlassDrill:     "ran a break-glass drill",
 	ServerStarted:       "started",
 	ServerStopped:       "stopped",
+	OwnerLoggedIn:       "logged in with a passkey",
+	PasskeyAdded:        "added a passkey",
+	PasskeyRemoved:      "removed a passkey",
 }
 
 // Known reports whether this version knows the action.
