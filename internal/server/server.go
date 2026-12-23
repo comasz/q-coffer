@@ -105,8 +105,10 @@ func (s *Server) Handler() http.Handler {
 		}
 		limit := int64(s.set.Limits.MaxRequestBytes)
 		if r.ContentLength > limit {
-			// Close, so the unread body is not read to find the next request.
-			h.Set("Connection", "close")
+			// No "Connection: close" here: the library then reads and drops a
+			// small unread body (at most 256 KB) before it closes, so the client
+			// that is still sending gets the answer instead of a reset, and it
+			// closes the connection itself when the body is larger than that.
 			writeError(w, http.StatusRequestEntityTooLarge, msgTooLarge)
 			return
 		}
