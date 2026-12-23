@@ -470,12 +470,7 @@ func TestTheLargestRequestIsTheSetting(t *testing.T) {
 		}
 		resp, err := c.Post("https://localhost/v1/_echo", "application/octet-stream", body)
 		if err != nil {
-			// The server may close as soon as it has answered.
-			var ue interface{ Unwrap() error }
-			if errors.As(err, &ue) {
-				return 0, err.Error()
-			}
-			t.Fatalf("POST %d: %v", n, err)
+			t.Fatalf("POST %d bytes (chunked %v): %v", n, chunked, err)
 		}
 		defer func() { _ = resp.Body.Close() }()
 		b, _ := io.ReadAll(resp.Body)
@@ -496,15 +491,29 @@ func TestTheLargestRequestIsTheSetting(t *testing.T) {
 
 func TestALargeBodyIsRefusedByItsLengthEvenWhereNobodyReadsIt(t *testing.T) {
 	r := start(t, func(s *settings.Settings) { s.Limits.MaxRequestBytes = 100 }, nil)
-	resp, err := r.hybridClient().Post("https://localhost/v1/health", "application/octet-stream", bytes.NewReader(make([]byte, 5000)))
-	if err != nil {
-		// The server closes the connection as soon as it has answered, which a
-		// client still sending may see as an error. That is also a refusal.
-		return
+	c := r.hybridClient()
+	// A small body that is still being sent gets the answer, because the library
+	// reads and drops it before it closes.
+	for _, n := range []int{101, 5000} {
+		resp, err := c.Post("https://localhost/v1/health", "application/octet-stream", bytes.NewReader(make([]byte, n)))
+		if err != nil {
+			t.Fatalf("%d bytes: %v", n, err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Fatalf("%d bytes: got %d, want 413 from the length alone", n, resp.StatusCode)
+		}
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusRequestEntityTooLarge {
-		t.Fatalf("got %d, want 413 from the length alone", resp.StatusCode)
+	// A large body is not read: the connection is closed, and the client sees
+	// the answer or the close, never a success.
+	for _, n := range []int{200_000, 1 << 20} {
+		resp, err := c.Post("https://localhost/v1/health", "application/octet-stream", bytes.NewReader(make([]byte, n)))
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusRequestEntityTooLarge {
+				t.Fatalf("%d bytes: got %d", n, resp.StatusCode)
+			}
+		}
 	}
 }
 
