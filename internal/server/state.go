@@ -77,11 +77,16 @@ func LoadState(dir string, set settings.Settings, now time.Time) (*State, error)
 	certPath := filepath.Join(dir, TLSCertFile)
 	pubPath := filepath.Join(dir, SigningPublicFile)
 	// A key that has gone while the thing made for it is still here is lost, not
-	// new: making another would break what trusts the old one.
-	if !fileExists(filepath.Join(dir, SigningKeyFile)) && fileExists(pubPath) {
+	// new: making another would break what trusts the old one. What was made for
+	// a key is written after the key, so each pair is looked at in that order
+	// backwards, the later file first: if it is there, the key was there before,
+	// and a start that is racing this one cannot make the key seem to be missing.
+	pubExists := fileExists(pubPath)
+	if pubExists && !fileExists(filepath.Join(dir, SigningKeyFile)) {
 		return nil, fmt.Errorf("the signing key %s is missing, but %s, its public half, is here; restore the key from a backup (the audit log can only be checked and continued with that key)", SigningKeyFile, SigningPublicFile)
 	}
-	if !fileExists(filepath.Join(dir, TLSKeyFile)) && fileExists(certPath) {
+	certExists := fileExists(certPath)
+	if certExists && !fileExists(filepath.Join(dir, TLSKeyFile)) {
 		return nil, fmt.Errorf("the TLS key %s is missing, but the certificate %s is here; restore the key from a backup, or remove the certificate to make a new key and certificate (agents must be given the new certificate)", TLSKeyFile, TLSCertFile)
 	}
 
