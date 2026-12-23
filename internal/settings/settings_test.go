@@ -61,6 +61,9 @@ func TestParseRefusals(t *testing.T) {
 		"no commands":         "[grants]\nmax_commands = 0\n",
 		"too many commands":   "[grants]\nmax_commands = 65\n",
 		"short nonce":         "[requests]\nnonce_ttl = \"60s\"\n",
+		"few nonces":          "[requests]\nmax_nonces = 99\n",
+		"too many nonces":     "[requests]\nmax_nonces = 10000001\n",
+		"no nonces":           "[requests]\nmax_nonces = 0\n",
 		"no busy timeout":     "[store]\nbusy_timeout = \"0s\"\n",
 		"no header timeout":   "[server]\nheader_timeout = \"0s\"\n",
 		"no request timeout":  "[server]\nrequest_timeout = \"0s\"\n",
@@ -161,6 +164,14 @@ func TestServerSettingsAcceptTheirEdges(t *testing.T) {
 	} {
 		if _, err := Parse([]byte(in)); err != nil {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestMostNoncesAcceptsItsEdges(t *testing.T) {
+	for _, n := range []string{"100", "10000000"} {
+		if _, err := Parse([]byte("[requests]\nmax_nonces = " + n + "\n")); err != nil {
+			t.Errorf("max_nonces = %s: %v", n, err)
 		}
 	}
 }
