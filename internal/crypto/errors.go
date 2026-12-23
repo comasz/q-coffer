@@ -147,6 +147,16 @@ var (
 	// empty), or its host or program is not a plain name.
 	ErrBadAuditEntry = errors.New("this audit entry is not complete or not written correctly: it needs a number from 1, a time, an actor, an action, a result and a link to the entry before it (the first entry has none), and a host or program that is a plain, lower-case name; if it was read from storage, the stored entry is damaged")
 
+	// ErrBadRequest means a request to sign or check is not complete or not
+	// written correctly: it names no signer, has no time or nonce, uses a method
+	// the API does not have, or has a host or a target that is not plain ASCII of
+	// the kind a request has.
+	ErrBadRequest = errors.New("this request is not complete or not written correctly: it needs the id of the key that signs it, a time, a random nonce, a method the vault has, the name of the vault and a path that starts with a slash")
+
+	// ErrRequestStale means the request is genuine but its time is too far from
+	// the clock: it is old (which a replayed request is) or the two clocks differ.
+	ErrRequestStale = errors.New("this request is dated too far from this computer's clock: check the clock on both machines, or the request is an old one that was sent again")
+
 	// ErrSignFailed means signing failed for a reason that should not happen,
 	// and nothing was produced. This includes a signature that did not check out
 	// when it was tried before being handed over.
