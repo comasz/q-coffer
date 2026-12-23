@@ -134,7 +134,10 @@ func TestSchemaIsPinned(t *testing.T) {
 		"item_records.signature BLOB", // the owner's signature on the version
 		"item_records.version INTEGER",
 		"items.created_at INTEGER",
-		"items.id BLOB", // opaque id; the name is sealed in metadata
+		"items.id BLOB",                     // opaque id; the name is sealed in metadata
+		"request_nonces.signer BLOB",        // the id of the key that signed the request
+		"request_nonces.nonce BLOB",         // 16 random bytes of an accepted request
+		"request_nonces.expires_at INTEGER", // when it may be forgotten
 		"public_keys.created_at INTEGER",
 		"public_keys.id BLOB",
 		"public_keys.kind INTEGER",

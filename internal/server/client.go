@@ -1,10 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/store"
 )
 
 // ErrBadServerCertificate means the text is not exactly one certificate.
@@ -37,4 +45,52 @@ func ClientTLSConfig(certPEM []byte) (*tls.Config, error) {
 		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
 		NextProtos:       []string{"http/1.1"},
 	}, nil
+}
+
+// SignHTTPRequest signs req with key, the signing key of the entry keyID in the
+// vault's list of keys, and sets [AuthHeader] on it. body is the body to send
+// (nil for none): it is what is signed and it is set as the body of req, so the
+// two cannot differ. The method, the host (the Host the request will be sent
+// with, in lower case, port included) and the target come from req, which must be one the vault answers: an
+// absolute URL with a host and a path. now is the time written into the
+// signature; the vault refuses it if its own clock is more than
+// requests.max_clock_skew away.
+//
+// A fresh random nonce is made for each call, so the same request signed twice
+// is two requests, and sending one of them twice is refused by the vault. It
+// sets only the header and the body: the caller makes the TLS connection, with
+// [ClientTLSConfig].
+func SignHTTPRequest(req *http.Request, body []byte, keyID store.ID, key *crypto.SigningKey, now time.Time) error {
+	nonce, err := crypto.NewRequestNonce()
+	if err != nil {
+		return err
+	}
+	method := req.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	host := req.Host
+	if host == "" {
+		host = req.URL.Host
+	}
+	rec := crypto.RequestRecord{
+		Signer: keyID, Time: now.Unix(), Nonce: nonce,
+		Method: method, Host: strings.ToLower(host), Target: req.URL.RequestURI(), Body: body,
+	}
+	sig, err := crypto.SignRequest(key, rec)
+	if err != nil {
+		return err
+	}
+	if len(body) == 0 {
+		req.Body, req.GetBody, req.ContentLength = http.NoBody, nil, 0
+	} else {
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+		req.ContentLength = int64(len(body))
+	}
+	if req.Header == nil {
+		req.Header = http.Header{}
+	}
+	req.Header.Set(AuthHeader, formatAuth(authFields{key: keyID, time: rec.Time, nonce: nonce, signature: sig}))
+	return nil
 }

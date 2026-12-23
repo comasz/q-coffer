@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/comasz/q-coffer/internal/settings"
+	"github.com/comasz/q-coffer/internal/store"
 )
 
 // Options is what a [Server] is made from.
@@ -23,6 +24,13 @@ type Options struct {
 	// Certificate is the certificate and key the server answers with. The names
 	// in it (and only those) are the names a request may be addressed to.
 	Certificate tls.Certificate
+	// Store is the vault's database, which holds the keys that signed requests
+	// are checked against and the nonces of the requests already accepted. Without
+	// one every protected address answers 503.
+	Store *store.Store
+	// Now is the server's clock, for the time of a signed request. Nil means
+	// [time.Now]. Only tests set it.
+	Now func() time.Time
 	// Logger receives the server's own messages. They never hold a request, a
 	// header or a name. Nil means they are dropped.
 	Logger *slog.Logger
@@ -35,6 +43,8 @@ type Server struct {
 	hosts  map[string]bool
 	log    *slog.Logger
 	mux    *http.ServeMux
+	store  *store.Store
+	now    func() time.Time
 }
 
 // New returns a server for the options, or says in plain language why it cannot
@@ -55,7 +65,11 @@ func New(o Options) (*Server, error) {
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	s := &Server{set: o.Settings, tlsCfg: cfg, hosts: hosts, log: log, mux: http.NewServeMux()}
+	now := o.Now
+	if now == nil {
+		now = time.Now
+	}
+	s := &Server{set: o.Settings, tlsCfg: cfg, hosts: hosts, log: log, mux: http.NewServeMux(), store: o.Store, now: now}
 	s.routes()
 	return s, nil
 }

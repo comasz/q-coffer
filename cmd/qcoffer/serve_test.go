@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/server"
+	"github.com/comasz/q-coffer/internal/store"
 )
 
 // syncBuffer is a buffer that the server goroutine writes while the test reads.
@@ -307,5 +309,87 @@ func TestServeUsageMistakes(t *testing.T) {
 	}
 	if _, out, _ := runCLI("help"); !strings.Contains(out, "serve") {
 		t.Fatal("the help does not list serve")
+	}
+}
+
+// A key in the vault's list can sign requests to a running `qcoffer serve`, once
+// each, and nothing else gets in.
+func TestServeAnswersSignedRequestsOnceEach(t *testing.T) {
+	f := newServeFiles(t, "")
+	ctx := context.Background()
+	st, err := store.Open(ctx, f.vault, store.Options{BusyTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.NewSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Destroy()
+	id, err := store.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddPublicKey(ctx, store.PublicKey{ID: id, Kind: store.KeyAgent, Signing: key.VerifyingKey(), AddedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s := startServe(t, f.args())
+	if s.addr == "" {
+		t.Fatalf("it did not start: %q", s.errOut.String())
+	}
+	c := s.client(t, f)
+	signed := func() *http.Request {
+		req, err := http.NewRequest("GET", "https://"+s.addr+"/v1/whoami", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := server.SignHTTPRequest(req, nil, id, key, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		return req
+	}
+	do := func(req *http.Request) (int, string) {
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	req := signed()
+	if code, body := do(req); code != 200 || !strings.Contains(body, `"kind":"agent"`) || !strings.Contains(body, id.String()) {
+		t.Fatalf("a signed request: %d %q", code, body)
+	}
+	// The same request again is refused, and so is one with no signature.
+	again := req.Clone(ctx)
+	if code, _ := do(again); code != 401 {
+		t.Fatalf("a copy of the request: %d", code)
+	}
+	plain, _ := http.NewRequest("GET", "https://"+s.addr+"/v1/whoami", nil)
+	if code, _ := do(plain); code != 401 {
+		t.Fatalf("an unsigned request: %d", code)
+	}
+	if code, body := do(signed()); code != 200 {
+		t.Fatalf("a new signed request: %d %q", code, body)
+	}
+	// The nonces are in the vault file, so a new server on it refuses the copy too.
+	if code := s.stopServe(t); code != 0 {
+		t.Fatalf("exit %d: %q", code, s.errOut.String())
+	}
+	s2 := startServe(t, f.args())
+	if s2.addr == "" {
+		t.Fatalf("the second start failed: %q", s2.errOut.String())
+	}
+	req3 := req.Clone(ctx)
+	req3.URL.Host = s2.addr
+	req3.Host = ""
+	c = s2.client(t, f)
+	if code, _ := do(req3); code != 401 {
+		t.Fatalf("a copy after a restart: %d", code)
 	}
 }

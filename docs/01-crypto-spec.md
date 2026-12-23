@@ -268,13 +268,31 @@ Every connection to the server is TLS 1.3 with the key exchange `X25519MLKEM768`
 
 ## Request signing (no bearer tokens for agents)
 
-Agents and devices never hold an API key or bearer token. Every request is signed:
+Agents and devices never hold an API key or bearer token. Every request to a protected address is signed with the private key of the agent or device, for the purpose `q-coffer/v1/request`, and a copy of a request is no use for any other request or for a second use of the same one. A leaked agent config file is harmless, because the private key is in the keychain, not the file.
 
-- The signature covers the method, path, a SHA-512 hash of the body, a timestamp and a random nonce, with context `q-coffer/v1/request`.
-- The server rejects a request whose timestamp is more than 60 seconds off, or whose nonce it has already seen in the last 5 minutes.
-- A leaked agent config file is harmless, because the private key is in the keychain, not the file.
+**The record.** A request record holds the id of the signing key's entry in the vault, the time, a random 16-byte nonce, the method, the vault's address, the target and the body. Only the hash of the body is signed (SHA-512 of all of it, an empty body and no body being the same), and the signed bytes have one layout, so two different requests never have the same bytes:
 
-Browser sessions for the owner use a passkey login and a short-lived session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`).
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | The record format, 1 |
+| 1 | 1 | The kind of record, 4 (item record 1, grant 2, audit entry 3) |
+| 2 | 16 | The id of the signer's key entry, never zeros |
+| 18 | 8 | The time, in seconds since 1970, big endian, 1 or more |
+| 26 | 16 | The nonce, never zeros |
+| 42 | 64 | SHA-512 of the whole body |
+| 106 | 1 + n | The method: its length, then its bytes |
+| | 1 + m | The vault's address, the Host header as sent in lower case, port included: its length, then its bytes |
+| | 2 + k | The target, the path and the query as they are sent: its length (big endian), then its bytes |
+
+The method is one of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`. The vault's address is the `Host` header the request is sent with, in lower case: lower-case letters, digits, dots, hyphens, colons and the brackets round an IPv6 address, 1 to 255 bytes. The port is part of it, so a request made for one vault is no use at another that the same key is paired with, even one on the same computer under the same name. The target starts with a slash and is printable ASCII with no space and no `#`, at most 2048 bytes; a space, a control character or a byte above 127 is refused, because what is signed must be what goes on the wire, and the request line cannot hold any of them. Signing and checking both refuse a record that is not whole.
+
+**Checking.** `VerifyRequest` takes the key, the record, the signature, the clock and the allowed skew, and there is no way to check a request without saying what time it is. The order is: the record is whole, the signature, then the time, so a forged request is never reported as merely old. A request is fresh when its time is at most `requests.max_clock_skew` (60 seconds by default) before or after the clock, edges included. A signature does not say whether the request was shown before, so the vault remembers nonces (below).
+
+**What names a request.** The hash that the audit log keeps for the request that caused an entry is SHA-512 of the label `q-coffer/v1/request-hash` and a zero byte, the signed bytes and the signature, for the same reason as the audit link: signatures are randomised, so a hash that left the signature out could be made again for another valid signature of the request.
+
+**The vault's side.** A request to a protected address carries one header, `Q-Coffer-Auth: 1.<key id>.<time>.<nonce>.<signature>`: the version, the id of the key entry as 32 lower-case hex characters, the time as decimal digits, the nonce and the signature as unpadded URL-safe base64. Nothing else counts: a second header, a changed spelling or a request without it is refused. The vault looks up the key by that id in its own list of public keys (only a key that is there, of a kind the address accepts), builds the record from what it received itself (method, target and body as they arrived, the Host it already checked, in lower case) and checks the signature and the time. Only after both succeed does it write down the nonce, in the vault's own database in the same file as everything else, for `requests.nonce_ttl` (at least twice the skew, so a request cannot be accepted again while its time is still fresh), and it refuses a nonce it has already written down. Because the nonces are on disk, a restart gives no second chance to an old request. The list is capped (`requests.max_nonces`): when it is full of unexpired nonces the vault refuses new requests (503) instead of forgetting the oldest, because forgetting one would let it be replayed. Only a request that passed the signature check can add to the list, so an unauthenticated client cannot fill it.
+
+**What it does not do.** A signature on a request proves the holder of the key made it; it does not say the key may do what it asks, which is the grants' and the route's business. Within the skew, anyone who can read a request on the wire could send it first; the connection is TLS 1.3, so that means someone at the end of a connection, and the same request is accepted once. A request that was signed but never sent can be sent later only while its time is fresh. The server's clock and the client's must agree within the skew, and the error says so when they do not.
 
 ## Audit chain
 
@@ -329,7 +347,7 @@ Both are found only by a reader that kept the head, the number and hash of the n
 
 ## Rules for crypto code
 
-- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `CheckSealed` (the outer shape of a sealed message, for places that hold no key), `AgeFile` (for exports), `RandomBytes` (identifiers and nonces, 1 to 1024 bytes; keys are made by their own constructors), `Sign`, `Verify`, `SignItemRecord`, `VerifyItemRecord` (the signed record of a stored item version), `SignAuditEntry`, `VerifyAuditEntry`, `AuditEntryHash` (an entry of the audit log and its link), `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
+- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `CheckSealed` (the outer shape of a sealed message, for places that hold no key), `AgeFile` (for exports), `RandomBytes` (identifiers and nonces, 1 to 1024 bytes; keys are made by their own constructors), `Sign`, `Verify`, `SignItemRecord`, `VerifyItemRecord` (the signed record of a stored item version), `SignAuditEntry`, `VerifyAuditEntry`, `AuditEntryHash` (an entry of the audit log and its link), `SignRequest`, `VerifyRequest`, `RequestHash`, `NewRequestNonce` (one signed request to the vault), `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise.
 - Banned everywhere: `crypto/md5`, `crypto/sha1` (except inside the TOTP library), `crypto/des`, `crypto/rc4`, `crypto/rsa`, `crypto/dsa`, `crypto/elliptic`, and `math/rand` outside tests.
 - Every function in `internal/crypto` has tests, including tampering tests (a changed byte must fail), wrong-key tests, and fuzz tests for every parser. A test keeps the last one true: every exported function that takes bytes or text must be listed in `parsers_test.go`, either with the fuzz target that feeds it and calls it, or as a function that only writes.
 - Secret material is wiped from memory when no longer needed, where Go allows it. Secrets are never converted to strings for logging or errors.

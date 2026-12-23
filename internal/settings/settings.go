@@ -132,7 +132,19 @@ type Requests struct {
 	MaxClockSkew Duration `toml:"max_clock_skew"`
 	// NonceTTL is how long a used nonce is remembered. It must outlast MaxClockSkew.
 	NonceTTL Duration `toml:"nonce_ttl"`
+	// MaxNonces is the most nonces the vault keeps at once, from 100 to
+	// 10000000. When that many are still needed it refuses new signed requests
+	// rather than forget one, because a forgotten nonce lets its request be
+	// accepted again.
+	MaxNonces int `toml:"max_nonces"`
 }
+
+// The bounds of requests.max_nonces: enough that one busy agent cannot fill the
+// list in a few minutes, and few enough that the list stays small in the file.
+const (
+	minNonces = 100
+	maxNonces = 10_000_000
+)
 
 // Limits bounds sizes of what the vault accepts. MaxSecretBytes and
 // MaxMetadataBytes are the largest secret and the largest name, note and
@@ -191,7 +203,7 @@ func Default() Settings {
 		},
 		Grants:   Grants{DefaultExpiry: Duration(8 * time.Hour), MaxExpiry: Duration(30 * 24 * time.Hour), MaxHosts: 16, MaxCommands: 16},
 		Pairing:  Pairing{Expiry: Duration(10 * time.Minute), CodeDigits: 6},
-		Requests: Requests{MaxClockSkew: Duration(time.Minute), NonceTTL: Duration(5 * time.Minute)},
+		Requests: Requests{MaxClockSkew: Duration(time.Minute), NonceTTL: Duration(5 * time.Minute), MaxNonces: 100_000},
 		Limits: Limits{
 			MaxSecretBytes:   64 * 1024,
 			MaxMetadataBytes: 16 * 1024,
@@ -311,6 +323,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Requests.NonceTTL < s.Requests.MaxClockSkew*2 {
 		return errors.New("requests.nonce_ttl must be at least twice requests.max_clock_skew, or a request could be replayed")
+	}
+	if s.Requests.MaxNonces < minNonces || s.Requests.MaxNonces > maxNonces {
+		return fmt.Errorf("requests.max_nonces must be between %d and %d", minNonces, maxNonces)
 	}
 	if s.Store.BusyTimeout <= 0 {
 		return errors.New("store.busy_timeout must be longer than zero")

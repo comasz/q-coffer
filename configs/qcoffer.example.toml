@@ -38,9 +38,12 @@ code_digits = 6
 
 [requests]
 # Signed requests older (or newer) than this are refused; used nonces are remembered
-# for nonce_ttl, which must be at least twice max_clock_skew.
+# for nonce_ttl, which must be at least twice max_clock_skew. They are kept in the
+# vault file, so a restart does not forget them. If max_nonces of them are still
+# needed (100 to 10000000), new signed requests are refused until some run out.
 max_clock_skew = '1m0s'
 nonce_ttl = '5m0s'
+max_nonces = 100000
 
 [limits]
 # Largest secret and largest name, note and settings blob, in bytes, before

@@ -90,7 +90,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		return fail("%v", err)
 	}
-	srv, err := server.New(server.Options{Settings: cfg, Certificate: state.Certificate})
+	srv, err := server.New(server.Options{Settings: cfg, Certificate: state.Certificate, Store: st})
 	if err != nil {
 		return fail("%v", err)
 	}
