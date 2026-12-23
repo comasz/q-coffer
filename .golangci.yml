@@ -44,6 +44,16 @@ linters:
               desc: cryptography belongs in internal/crypto
             - pkg: github.com/openbao/openbao/sdk/v2/helper/shamir
               desc: secret sharing belongs in internal/crypto
+        # The WebAuthn library checks passkey signatures, which is cryptography
+        # that is not ours to write; only internal/passkey names it.
+        webauthn-only-in-passkey:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/internal/passkey/**"
+          deny:
+            - pkg: github.com/go-webauthn
+              desc: the WebAuthn library is used by internal/passkey only
         banned-algorithms:
           list-mode: lax
           files:
