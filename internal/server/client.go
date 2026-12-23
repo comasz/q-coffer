@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
@@ -50,7 +51,7 @@ func ClientTLSConfig(certPEM []byte) (*tls.Config, error) {
 // vault's list of keys, and sets [AuthHeader] on it. body is the body to send
 // (nil for none): it is what is signed and it is set as the body of req, so the
 // two cannot differ. The method, the host (the Host the request will be sent
-// with) and the target come from req, which must be one the vault answers: an
+// with, in lower case, port included) and the target come from req, which must be one the vault answers: an
 // absolute URL with a host and a path. now is the time written into the
 // signature; the vault refuses it if its own clock is more than
 // requests.max_clock_skew away.
@@ -74,7 +75,7 @@ func SignHTTPRequest(req *http.Request, body []byte, keyID store.ID, key *crypto
 	}
 	rec := crypto.RequestRecord{
 		Signer: keyID, Time: now.Unix(), Nonce: nonce,
-		Method: method, Host: hostName(host), Target: req.URL.RequestURI(), Body: body,
+		Method: method, Host: strings.ToLower(host), Target: req.URL.RequestURI(), Body: body,
 	}
 	sig, err := crypto.SignRequest(key, rec)
 	if err != nil {

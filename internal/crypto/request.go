@@ -16,7 +16,7 @@ const RequestSignerSize = 16
 // MaxRequestHost and MaxRequestTarget are the longest host and target a signed
 // request may name, in bytes.
 const (
-	MaxRequestHost   = 253
+	MaxRequestHost   = 255
 	MaxRequestTarget = 2048
 )
 
@@ -24,11 +24,12 @@ const (
 // vault, so that nothing like a bearer token ever exists: a copy of the request
 // is useless for any other request, and a copy of the same request is useless
 // twice. The signature covers the key that signs, the time, a random nonce, the
-// method, the name of the vault the request is for, the target (the path and the
+// method, the address of the vault the request is for, the target (the path and the
 // query, as they go on the wire) and SHA-512 of the whole body.
 //
-// The vault's name is in it so that a request meant for one vault cannot be
-// shown to another that the same key is paired with.
+// The vault's address (the Host header, port included) is in it so that a
+// request meant for one vault cannot be shown to another that the same key is
+// paired with.
 type RequestRecord struct {
 	// Signer is the id of the signer's entry in the vault's list of public keys.
 	// It must not be all zeros. It is in the signed bytes so that the signature
@@ -44,8 +45,10 @@ type RequestRecord struct {
 	Nonce [RequestNonceSize]byte
 	// Method is the HTTP method: GET, HEAD, POST, PUT, PATCH or DELETE.
 	Method string
-	// Host is the name the request is addressed to, as the vault reads it from
-	// the Host header: lower case, without a port, an address in its short form.
+	// Host is the Host header the request is sent with, in lower case: the name
+	// of the vault and its port if the request names one, an IPv6 address in
+	// brackets. The port is part of it, so that two vaults on one computer, which
+	// share a name and differ in the port, cannot be given each other's requests.
 	Host string
 	// Target is the request target as sent: a path that starts with a slash, and
 	// then the query if there is one. Printable ASCII only, with no space.
@@ -67,7 +70,7 @@ type RequestRecord struct {
 //	26     16    the nonce
 //	42     64    SHA-512 of the whole body
 //	106    1+n   the method: its length, then its bytes
-//	       1+m   the host: its length, then its bytes
+//	       1+m   the Host header: its length, then its bytes
 //	       2+k   the target: its length (big endian), then its bytes
 //
 // The purpose ("q-coffer/v1/request") is the context string of the signature.
@@ -88,16 +91,16 @@ var requestMethods = map[string]bool{
 	"GET": true, "HEAD": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true,
 }
 
-// validRequestHost reports whether h is a name as the vault reads it from a
-// Host header: lower-case letters, digits, dots, hyphens and colons (an IPv6
-// address), 1 to 253 bytes.
+// validRequestHost reports whether h is a Host header as the vault reads it:
+// lower-case letters, digits, dots, hyphens, colons and the brackets round an
+// IPv6 address, 1 to 255 bytes.
 func validRequestHost(h string) bool {
 	if len(h) < 1 || len(h) > MaxRequestHost {
 		return false
 	}
 	for i := 0; i < len(h); i++ {
 		c := h[i]
-		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '-' && c != ':' {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '-' && c != ':' && c != '[' && c != ']' {
 			return false
 		}
 	}
@@ -143,7 +146,7 @@ func (r RequestRecord) encode() ([]byte, error) {
 	body := sha512.Sum512(r.Body)
 	out = append(out, body[:]...)
 	for _, s := range []string{r.Method, r.Host} {
-		out = append(out, byte(len(s))) //nolint:gosec // at most 253, checked
+		out = append(out, byte(len(s))) //nolint:gosec // at most 255, checked
 		out = append(out, s...)
 	}
 	out = binary.BigEndian.AppendUint16(out, uint16(len(r.Target))) //nolint:gosec // at most 2048, checked

@@ -73,7 +73,7 @@ func modelRequest(r RequestRecord) []byte {
 	b = append(b, h[:]...)
 	b = append(b, byte(len(r.Method))) //nolint:gosec // short in the model
 	b = append(b, r.Method...)
-	b = append(b, byte(len(r.Host))) //nolint:gosec // at most 253 in the model
+	b = append(b, byte(len(r.Host))) //nolint:gosec // at most 255 in the model
 	b = append(b, r.Host...)
 	b = binary.BigEndian.AppendUint16(b, uint16(len(r.Target))) //nolint:gosec // at most 2048 in the model
 	return append(b, r.Target...)
@@ -201,33 +201,34 @@ func TestARequestThatIsNotCompleteIsRefused(t *testing.T) {
 	f := newRequestFixture(t)
 	pub := f.key.VerifyingKey()
 	bad := map[string]func(*RequestRecord){
-		"no signer":          func(r *RequestRecord) { r.Signer = [RequestSignerSize]byte{} },
-		"no nonce":           func(r *RequestRecord) { r.Nonce = [RequestNonceSize]byte{} },
-		"zero time":          func(r *RequestRecord) { r.Time = 0 },
-		"negative time":      func(r *RequestRecord) { r.Time = -1 },
-		"no method":          func(r *RequestRecord) { r.Method = "" },
-		"lower-case method":  func(r *RequestRecord) { r.Method = "get" },
-		"unknown method":     func(r *RequestRecord) { r.Method = "TRACE" },
-		"connect":            func(r *RequestRecord) { r.Method = "CONNECT" },
-		"options":            func(r *RequestRecord) { r.Method = "OPTIONS" },
-		"no host":            func(r *RequestRecord) { r.Host = "" },
-		"upper-case host":    func(r *RequestRecord) { r.Host = "Vault.example.com" },
-		"host with a port":   func(r *RequestRecord) { r.Host = "vault.example.com" + "/x" },
-		"host with a space":  func(r *RequestRecord) { r.Host = "vault example.com" },
-		"host with at":       func(r *RequestRecord) { r.Host = "a@b" },
-		"host with a letter": func(r *RequestRecord) { r.Host = "vault.exämple.com" },
-		"long host":          func(r *RequestRecord) { r.Host = strings.Repeat("a", MaxRequestHost+1) },
-		"no target":          func(r *RequestRecord) { r.Target = "" },
-		"relative target":    func(r *RequestRecord) { r.Target = "v1/items" },
-		"absolute target":    func(r *RequestRecord) { r.Target = "https://vault.example.com/v1" },
-		"target with space":  func(r *RequestRecord) { r.Target = "/v1/a b" },
-		"target with a line": func(r *RequestRecord) { r.Target = "/v1/a\r\nX: y" },
-		"target with a tab":  func(r *RequestRecord) { r.Target = "/v1/a\tb" },
-		"target with a nul":  func(r *RequestRecord) { r.Target = "/v1/a\x00" },
-		"target with a high": func(r *RequestRecord) { r.Target = "/v1/ä" },
-		"target with a del":  func(r *RequestRecord) { r.Target = "/v1/\x7f" },
-		"target fragment":    func(r *RequestRecord) { r.Target = "/v1/a#b" },
-		"long target":        func(r *RequestRecord) { r.Target = "/" + strings.Repeat("a", MaxRequestTarget) },
+		"no signer":           func(r *RequestRecord) { r.Signer = [RequestSignerSize]byte{} },
+		"no nonce":            func(r *RequestRecord) { r.Nonce = [RequestNonceSize]byte{} },
+		"zero time":           func(r *RequestRecord) { r.Time = 0 },
+		"negative time":       func(r *RequestRecord) { r.Time = -1 },
+		"no method":           func(r *RequestRecord) { r.Method = "" },
+		"lower-case method":   func(r *RequestRecord) { r.Method = "get" },
+		"unknown method":      func(r *RequestRecord) { r.Method = "TRACE" },
+		"connect":             func(r *RequestRecord) { r.Method = "CONNECT" },
+		"options":             func(r *RequestRecord) { r.Method = "OPTIONS" },
+		"no host":             func(r *RequestRecord) { r.Host = "" },
+		"upper-case host":     func(r *RequestRecord) { r.Host = "Vault.example.com" },
+		"host with a path":    func(r *RequestRecord) { r.Host = "vault.example.com" + "/x" },
+		"host with a space":   func(r *RequestRecord) { r.Host = "vault example.com" },
+		"host with a bracket": func(r *RequestRecord) { r.Host = "vault.example.com}" },
+		"host with at":        func(r *RequestRecord) { r.Host = "a@b" },
+		"host with a letter":  func(r *RequestRecord) { r.Host = "vault.exämple.com" },
+		"long host":           func(r *RequestRecord) { r.Host = strings.Repeat("a", MaxRequestHost+1) },
+		"no target":           func(r *RequestRecord) { r.Target = "" },
+		"relative target":     func(r *RequestRecord) { r.Target = "v1/items" },
+		"absolute target":     func(r *RequestRecord) { r.Target = "https://vault.example.com/v1" },
+		"target with space":   func(r *RequestRecord) { r.Target = "/v1/a b" },
+		"target with a line":  func(r *RequestRecord) { r.Target = "/v1/a\r\nX: y" },
+		"target with a tab":   func(r *RequestRecord) { r.Target = "/v1/a\tb" },
+		"target with a nul":   func(r *RequestRecord) { r.Target = "/v1/a\x00" },
+		"target with a high":  func(r *RequestRecord) { r.Target = "/v1/ä" },
+		"target with a del":   func(r *RequestRecord) { r.Target = "/v1/\x7f" },
+		"target fragment":     func(r *RequestRecord) { r.Target = "/v1/a#b" },
+		"long target":         func(r *RequestRecord) { r.Target = "/" + strings.Repeat("a", MaxRequestTarget) },
 	}
 	for name, change := range bad {
 		rec := withRequest(f.rec, change)
@@ -258,7 +259,7 @@ func TestARequestThatIsNotCompleteIsRefused(t *testing.T) {
 			t.Errorf("method %s: %v", m, err)
 		}
 	}
-	for _, h := range []string{"127.0.0.1", "::1", "2001:db8::1", "localhost", "a-b.example.com"} {
+	for _, h := range []string{"127.0.0.1", "::1", "[::1]:8443", "[2001:db8::1]", "2001:db8::1", "localhost", "localhost:8443", "a-b.example.com"} {
 		if _, err := SignRequest(f.key, withRequest(f.rec, func(r *RequestRecord) { r.Host = h })); err != nil {
 			t.Errorf("host %s: %v", h, err)
 		}
@@ -496,9 +497,9 @@ func requestFromFuzz(signer, nonce []byte, at int64, method, host, target string
 // modelComplete is the rule for a complete request, written again without the
 // code under test.
 func modelComplete(rec RequestRecord) bool {
-	okHost := len(rec.Host) >= 1 && len(rec.Host) <= 253
+	okHost := len(rec.Host) >= 1 && len(rec.Host) <= 255
 	for _, c := range []byte(rec.Host) {
-		okHost = okHost && (c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == ':')
+		okHost = okHost && (c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == ':' || c == '[' || c == ']')
 	}
 	okTarget := len(rec.Target) >= 1 && len(rec.Target) <= 2048 && rec.Target[0] == '/'
 	for _, c := range []byte(rec.Target) {

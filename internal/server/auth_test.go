@@ -129,7 +129,7 @@ func (f *signedFixture) sign(t *testing.T, who signer, method, url string, body 
 		method: method, url: url, body: body, header: h,
 		rec: crypto.RequestRecord{
 			Signer: who.id, Time: fields.time, Nonce: fields.nonce, Method: method,
-			Host: hostName(req.URL.Host), Target: req.URL.RequestURI(), Body: body,
+			Host: strings.ToLower(req.URL.Host), Target: req.URL.RequestURI(), Body: body,
 		},
 		sig: fields.signature,
 	}
@@ -666,20 +666,37 @@ func TestAFullListRefusesNewRequestsButNotCopies(t *testing.T) {
 	}
 }
 
-// A request signed for one name of the vault is not good for another name of the
-// same vault, nor for another vault.
-func TestARequestIsBoundToTheNameOfTheVault(t *testing.T) {
+// A request signed for one address of the vault is not good for another: not for
+// another name, and not for another port, which is what tells two vaults on one
+// computer apart.
+func TestARequestIsBoundToTheAddressOfTheVault(t *testing.T) {
 	f := startSigned(t, nil, nil)
-	r := f.sign(t, f.agent, "GET", "https://localhost/v1/whoami", nil, 0)
-	r.url, r.host = "https://127.0.0.1/v1/whoami", "127.0.0.1"
-	if a := f.send(t, r); a.status != 401 || !strings.Contains(a.body, msgBadSignature) {
-		t.Fatalf("a request for localhost sent to 127.0.0.1: %d %q", a.status, a.body)
+	for name, c := range map[string]struct{ signedFor, sentTo string }{
+		"another name":           {"localhost", "127.0.0.1"},
+		"a port added":           {"localhost", "localhost:8443"},
+		"a port dropped":         {"localhost:8443", "localhost"},
+		"another port":           {"localhost:8443", "localhost:9443"},
+		"the same name in upper": {"localhost", "LOCALHOST"},
+	} {
+		r := f.sign(t, f.agent, "GET", "https://"+c.signedFor+"/v1/whoami", nil, 0)
+		r.url, r.host = "https://localhost/v1/whoami", c.sentTo
+		a := f.send(t, r)
+		want := 401
+		if name == "the same name in upper" {
+			want = 200 // the host is read in lower case on both sides
+		}
+		if a.status != want {
+			t.Errorf("%s: signed for %s, sent to %s: %d %q", name, c.signedFor, c.sentTo, a.status, a.body)
+		}
 	}
-	// A port is not part of the name.
+	// The same address with the same port is served.
 	p := f.sign(t, f.agent, "GET", "https://localhost:8443/v1/whoami", nil, 0)
 	p.url, p.host = "https://localhost/v1/whoami", "localhost:8443"
 	if a := f.send(t, p); a.status != 200 {
-		t.Fatalf("the same name with a port: %d %q", a.status, a.body)
+		t.Fatalf("the same address with a port: %d %q", a.status, a.body)
+	}
+	if f.nonces(t) != 2 {
+		t.Fatalf("%d nonces were written, want 2", f.nonces(t))
 	}
 }
 

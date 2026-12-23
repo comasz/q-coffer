@@ -151,7 +151,7 @@ var (
 	// written correctly: it names no signer, has no time or nonce, uses a method
 	// the API does not have, or has a host or a target that is not plain ASCII of
 	// the kind a request has.
-	ErrBadRequest = errors.New("this request is not complete or not written correctly: it needs the id of the key that signs it, a time, a random nonce, a method the vault has, the name of the vault and a path that starts with a slash")
+	ErrBadRequest = errors.New("this request is not complete or not written correctly: it needs the id of the key that signs it, a time, a random nonce, a method the vault has, the vault's address and a path that starts with a slash")
 
 	// ErrRequestStale means the request is genuine but its time is too far from
 	// the clock: it is old (which a replayed request is) or the two clocks differ.

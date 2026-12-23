@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/store"
@@ -192,7 +193,7 @@ func (s *Server) signed(kinds []store.KeyKind, h SignedHandler) http.HandlerFunc
 		}
 		rec := crypto.RequestRecord{
 			Signer: f.key, Time: f.time, Nonce: f.nonce,
-			Method: r.Method, Host: hostName(r.Host), Target: r.RequestURI, Body: body,
+			Method: r.Method, Host: strings.ToLower(r.Host), Target: r.RequestURI, Body: body,
 		}
 		now := s.now()
 		switch err := crypto.VerifyRequest(key.Signing, rec, f.signature, now, s.set.Requests.MaxClockSkew.D()); {
