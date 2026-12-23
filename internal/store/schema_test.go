@@ -138,6 +138,14 @@ func TestSchemaIsPinned(t *testing.T) {
 		"request_nonces.signer BLOB",        // the id of the key that signed the request
 		"request_nonces.nonce BLOB",         // 16 random bytes of an accepted request
 		"request_nonces.expires_at INTEGER", // when it may be forgotten
+		"passkeys.id BLOB",                  // the vault's own id for the passkey
+		"passkeys.owner BLOB",               // the owner key entry that registered it
+		"passkeys.credential_id BLOB",       // what the device calls it
+		"passkeys.public_key BLOB",          // the passkey's public key, COSE form
+		"passkeys.sign_count INTEGER",       // the device's use counter
+		"passkeys.flags INTEGER",            // copyable, copied
+		"passkeys.created_at INTEGER",
+		"passkeys.last_used_at INTEGER", // 0 before the first login
 		"public_keys.created_at INTEGER",
 		"public_keys.id BLOB",
 		"public_keys.kind INTEGER",
