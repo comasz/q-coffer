@@ -27,6 +27,7 @@ const (
 	VaultLocked   Action = 40 // the vault stopped answering agents
 	VaultUnlocked Action = 41 // the owner let it answer again
 	DeviceAdded   Action = 42 // the owner added a device
+	VaultCreated  Action = 43 // the owner's, the recovery and the break-glass keys were made
 
 	BreakGlassRequested Action = 50 // somebody asked to open a break-glass item
 	BreakGlassApproved  Action = 51 // an approver said yes
@@ -62,6 +63,7 @@ var actionText = map[Action]string{
 	VaultLocked:         "locked the vault",
 	VaultUnlocked:       "unlocked the vault",
 	DeviceAdded:         "added a device",
+	VaultCreated:        "set the vault up",
 	BreakGlassRequested: "asked to open a break-glass item",
 	BreakGlassApproved:  "approved opening a break-glass item",
 	BreakGlassCancelled: "cancelled opening a break-glass item",
