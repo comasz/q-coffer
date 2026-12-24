@@ -91,6 +91,14 @@ type Authenticator struct {
 	// IgnoreParams makes a key of its own kind whether or not the page's list of
 	// algorithms names it, as a device that does not read the list.
 	IgnoreParams bool
+	// IgnoreExclude makes a passkey although the page's exclude list names one the
+	// device holds, as a device that does not read the list; FixedCredentialID
+	// gives every passkey it makes that id (a broken device).
+	IgnoreExclude     bool
+	FixedCredentialID []byte
+	// StartCounter is the use counter a new passkey starts at (most devices
+	// start at 0, some at a number of their own).
+	StartCounter uint32
 
 	creds []*credential
 }
@@ -206,7 +214,7 @@ func (a *Authenticator) Create(options []byte) ([]byte, error) {
 			return nil, err
 		}
 		for _, c := range a.creds {
-			if c.rpID == p.RP.ID && string(c.id) == string(id) {
+			if c.rpID == p.RP.ID && string(c.id) == string(id) && !a.IgnoreExclude {
 				return nil, ErrExcluded
 			}
 		}
@@ -234,7 +242,10 @@ func (a *Authenticator) Create(options []byte) ([]byte, error) {
 	if _, err := rand.Read(id); err != nil {
 		return nil, err
 	}
-	c := &credential{id: id, rpID: p.RP.ID, userHandle: user, alg: alg}
+	if a.FixedCredentialID != nil {
+		id = append([]byte(nil), a.FixedCredentialID...)
+	}
+	c := &credential{id: id, rpID: p.RP.ID, userHandle: user, alg: alg, counter: a.StartCounter}
 	switch alg {
 	case MLDSA65:
 		k, err := mldsa.GenerateKey(mldsa.MLDSA65())
@@ -257,7 +268,7 @@ func (a *Authenticator) Create(options []byte) ([]byte, error) {
 	if a.RPID != "" {
 		rpID = a.RPID
 	}
-	data := a.authData(rpID, 0, c)
+	data := a.authData(rpID, c.counter, c)
 	clientData := a.clientData("webauthn.create", p.Challenge)
 	var stmt []byte
 	format := "none"

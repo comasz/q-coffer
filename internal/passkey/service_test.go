@@ -740,3 +740,38 @@ func FuzzFinishRegistration(f *testing.F) {
 		}
 	})
 }
+
+func TestARegistrationKeepsTheDevicesOwnCounter(t *testing.T) {
+	s := newService(t)
+	phone := newPhone(passkeytest.EdDSA)
+	phone.StartCounter = 7
+	pk := register(t, s, phone)
+	if pk.SignCount != 7 {
+		t.Fatalf("the counter of the registration is %d, the device said 7", pk.SignCount)
+	}
+	login, err := loginWith(t, s, pk, phone, nil)
+	if err != nil || login.SignCount != 8 {
+		t.Fatalf("the first login after it: %+v %v", login, err)
+	}
+	// A device that starts at 7 and answers 7 again has not moved: a copy, or a replay.
+	other := phone.Clone()
+	if err := other.SetCounter(phone.Credentials()[0], 6); err != nil {
+		t.Fatal(err)
+	}
+	_, err = loginWith(t, s, pk, other, nil) // answers 7, which is not above 7
+	requireRefusal(t, "a counter that is not above the registration's", err, ErrCloned)
+}
+
+func TestACredentialIDOrKeyTheVaultCannotKeepIsNotRegistered(t *testing.T) {
+	s := newService(t)
+	for name, id := range map[string][]byte{"7 bytes": bytes.Repeat([]byte{1}, 7), "15 bytes": bytes.Repeat([]byte{1}, 15), "1024 bytes": bytes.Repeat([]byte{1}, 1024)} {
+		err := refusedRegistration(t, s, func(a *passkeytest.Authenticator) { a.FixedCredentialID = id })
+		requireRefusal(t, "a credential id of "+name, err, ErrNotRegistered)
+	}
+	// The edges of the range are fine.
+	for _, n := range []int{16, 1023} {
+		if err := refusedRegistration(t, s, func(a *passkeytest.Authenticator) { a.FixedCredentialID = bytes.Repeat([]byte{1}, n) }); err != nil {
+			t.Errorf("a credential id of %d bytes: %v", n, err)
+		}
+	}
+}

@@ -245,6 +245,15 @@ func (s *Service) FinishRegistration(st State, owner store.ID, response []byte) 
 	if !cred.Flags.UserPresent || !cred.Flags.UserVerified {
 		return refuse("owner not verified")
 	}
+	// The vault's file only keeps a credential id and a key of the sizes the
+	// standard gives them, so one that is not is refused here, as a refusal, and
+	// not found out when it is stored.
+	if n := len(cred.ID); n < store.MinCredentialIDLen || n > store.MaxCredentialIDLen {
+		return refuse("credential id size")
+	}
+	if n := len(cred.PublicKey); n < 8 || n > store.MaxPasskeyKeyLen {
+		return refuse("public key size")
+	}
 	// The key must be one the library can use at the next login, of an algorithm
 	// that was offered.
 	key, err := webauthncose.ParsePublicKey(cred.PublicKey)
