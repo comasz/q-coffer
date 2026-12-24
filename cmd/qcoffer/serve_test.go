@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/crypto/passkeytest"
 	"github.com/comasz/q-coffer/internal/server"
 	"github.com/comasz/q-coffer/internal/store"
 )
@@ -391,5 +393,137 @@ func TestServeAnswersSignedRequestsOnceEach(t *testing.T) {
 	c = s2.client(t, f)
 	if code, _ := do(req3); code != 401 {
 		t.Fatalf("a copy after a restart: %d", code)
+	}
+}
+
+// The owner adds a passkey with a signed request and logs in with it, against a
+// running `qcoffer serve`, and every step is in the audit log it wrote.
+func TestServeLetsTheOwnerAddAPasskeyAndLogIn(t *testing.T) {
+	f := newServeFiles(t, "")
+	ctx := context.Background()
+	st, err := store.Open(ctx, f.vault, store.Options{BusyTimeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := crypto.NewSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Destroy()
+	owner, err := store.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AddPublicKey(ctx, store.PublicKey{ID: owner, Kind: store.KeyOwner, Signing: key.VerifyingKey(), AddedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	s := startServe(t, f.args())
+	if s.addr == "" {
+		t.Fatalf("it did not start: %q", s.errOut.String())
+	}
+	c := s.client(t, f)
+	const appOrigin = "https://localhost:8443" // what the default settings expect
+	do := func(req *http.Request) (int, []byte, http.Header) {
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, b, resp.Header
+	}
+	signed := func(method, path string, body []byte) (int, []byte, http.Header) {
+		req, err := http.NewRequest(method, "https://"+s.addr+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := server.SignHTTPRequest(req, body, owner, key, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		return do(req)
+	}
+	browser := func(method, path string, body []byte, cookie string) (int, []byte, http.Header) {
+		req, err := http.NewRequest(method, "https://"+s.addr+path, bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Origin", appOrigin)
+		if cookie != "" {
+			req.AddCookie(&http.Cookie{Name: server.SessionCookie, Value: cookie}) //nolint:gosec // a request's cookie, not one that is set
+		}
+		return do(req)
+	}
+	type step struct {
+		Ceremony string          `json:"ceremony"`
+		Options  json.RawMessage `json:"options"`
+	}
+	phone := &passkeytest.Authenticator{Origin: appOrigin}
+
+	code, body, _ := signed("POST", "/v1/passkeys/begin", nil)
+	var reg step
+	if code != 200 || json.Unmarshal(body, &reg) != nil {
+		t.Fatalf("begin: %d %q", code, body)
+	}
+	created, err := phone.Create(reg.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, body, _ := signed("POST", "/v1/passkeys/finish?ceremony="+reg.Ceremony, created); code != 201 {
+		t.Fatalf("finish: %d %q", code, body)
+	}
+
+	code, body, _ = browser("POST", "/v1/login/begin", nil, "")
+	var login step
+	if code != 200 || json.Unmarshal(body, &login) != nil {
+		t.Fatalf("login begin: %d %q", code, body)
+	}
+	answer, err := phone.Get(login.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, body, header := browser("POST", "/v1/login/finish?ceremony="+login.Ceremony, answer, "")
+	if code != 200 {
+		t.Fatalf("login finish: %d %q", code, body)
+	}
+	var cookie string
+	for _, ck := range (&http.Response{Header: header}).Cookies() {
+		if ck.Name == server.SessionCookie {
+			cookie = ck.Value
+		}
+	}
+	if cookie == "" {
+		t.Fatal("no cookie")
+	}
+	if code, body, _ := browser("GET", "/v1/session", nil, cookie); code != 200 {
+		t.Fatalf("session: %d %q", code, body)
+	}
+	if code, body, _ := browser("GET", "/v1/session", nil, ""); code != 401 {
+		t.Fatalf("session without a cookie: %d %q", code, body)
+	}
+
+	if code := s.stopServe(t); code != 0 {
+		t.Fatalf("exit %d: %q", code, s.errOut.String())
+	}
+	if strings.Contains(s.out.String()+s.errOut.String(), cookie) {
+		t.Fatal("the program printed the login's token")
+	}
+	// started, a passkey added, a login, stopped.
+	pub := filepath.Join(f.data, server.SigningPublicFile)
+	if code, out, errOut := runCLI("audit", "verify", "--vault", f.vault, "--server-key-file", pub); code != 0 || !strings.Contains(out, "4 entries") {
+		t.Fatalf("audit verify: %d %q %q", code, out, errOut)
+	}
+	// A restart forgets the login: it never outlives the process.
+	s2 := startServe(t, f.args())
+	if s2.addr == "" {
+		t.Fatalf("the second start failed: %q", s2.errOut.String())
+	}
+	c = s2.client(t, f)
+	s.addr = s2.addr
+	if code, _, _ := browser("GET", "/v1/session", nil, cookie); code != 401 {
+		t.Fatalf("a login came back after a restart: %d", code)
 	}
 }

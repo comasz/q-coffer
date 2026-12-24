@@ -43,11 +43,19 @@ var cryptoPrefixes = []string{
 	// Secret sharing, which splits the break-glass key. Only this package of
 	// OpenBao's SDK is named, so that taking another one is a decision.
 	"github.com/openbao/openbao/sdk/v2/helper/shamir",
+	// The WebAuthn library, which checks the owner's passkey signatures. Only
+	// internal/passkey names it, and only these two of its packages.
+	"github.com/go-webauthn/webauthn",
 }
 
 // exceptions lets specific directories import specific crypto packages.
 var exceptions = map[string][]string{
 	"internal/server": {"crypto/tls", "crypto/x509"},
+	"internal/passkey": {
+		"github.com/go-webauthn/webauthn/webauthn",
+		"github.com/go-webauthn/webauthn/protocol",
+		"github.com/go-webauthn/webauthn/protocol/webauthncose",
+	},
 }
 
 const cryptoDir = "internal/crypto"

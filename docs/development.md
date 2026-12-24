@@ -46,7 +46,8 @@ These restate [SECURITY_MODEL.md](../SECURITY_MODEL.md) for people writing code.
 | `internal/store` | SQLite storage of ciphertext, public keys and signed records |
 | `internal/vault` | Items, versions, grants and their rules |
 | `internal/audit` | The hash-chained, signed audit log |
-| `internal/server` | HTTP API, TLS configuration, request signature checks, passkey login |
+| `internal/server` | HTTP API, TLS configuration, request signature checks, the passkey and session addresses |
+| `internal/passkey` | The owner's passkey login: options and checks (go-webauthn, named here only), the steps and sessions kept in memory |
 | `internal/agent` | Pairing, the helper's HTTP and run modes, output scrubbing |
 | `internal/mcp` | The MCP server |
 | `internal/breakglass` | Approvals, share release, waiting periods, second approvers, TOTP |

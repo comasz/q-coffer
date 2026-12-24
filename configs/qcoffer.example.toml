@@ -64,6 +64,36 @@ busy_timeout = '5s'
 # changes how much memory the check uses, never what it checks.
 page_size = 500
 
+[passkeys]
+# Passkeys are made for one host name, and the browser offers them only at web
+# addresses below it. rp_id is that name in lower case: a host name, never an
+# address (browsers do not make passkeys for those). origins are the addresses
+# the app is opened at, each written like https://localhost:8443 (https, a host
+# that is rp_id or below it, the port if it is not 443, nothing after it). A
+# passkey answer from any other address is refused. Changing rp_id makes the
+# passkeys that were registered unusable.
+rp_id = 'localhost'
+rp_name = 'q-coffer'
+origins = ['https://localhost:8443']
+# How long the owner has to answer the browser's prompt (30s to 30m), how many
+# logins the vault waits for at once (1 to 1024; the oldest is dropped), and how
+# many passkeys may be registered (1 to 64).
+ceremony_timeout = '5m0s'
+max_ceremonies = 64
+max_passkeys = 16
+# A login is short: it ends after session_lifetime however busy it is (at most
+# 24h) or after session_idle_timeout without a request (1m or more, not longer
+# than the lifetime), and never survives a restart. At most max_sessions
+# (1 to 256) at once; the one idle the longest ends first.
+session_lifetime = '1h0m0s'
+session_idle_timeout = '15m0s'
+max_sessions = 16
+# The most failed logins written to the audit log in one window (1 to 1000).
+# More fail in the same way but leave no entry, so that nobody who can reach the
+# vault can fill the log.
+max_failed_logins = 10
+failed_login_window = '10m0s'
+
 [break_glass]
 # How long a revealed break-glass value stays on screen.
 show_for = '1m0s'

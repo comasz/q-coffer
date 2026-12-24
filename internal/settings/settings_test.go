@@ -175,3 +175,102 @@ func TestMostNoncesAcceptsItsEdges(t *testing.T) {
 		}
 	}
 }
+
+func TestPasskeySettingsRefusals(t *testing.T) {
+	cases := map[string]string{ //nolint:gosec // settings text for the parser, not credentials
+		"rp id is an address":          "[passkeys]\nrp_id = \"127.0.0.1\"\norigins = [\"https://127.0.0.1:8443\"]\n",
+		"rp id is an ipv6 address":     "[passkeys]\nrp_id = \"::1\"\n",
+		"rp id has a port":             "[passkeys]\nrp_id = \"localhost:8443\"\n",
+		"rp id has a scheme":           "[passkeys]\nrp_id = \"https://localhost\"\n",
+		"rp id has capitals":           "[passkeys]\nrp_id = \"Localhost\"\n",
+		"rp id is empty":               "[passkeys]\nrp_id = \"\"\n",
+		"rp id is a wildcard":          "[passkeys]\nrp_id = \"*.example.com\"\n",
+		"rp id ends with a dot":        "[passkeys]\nrp_id = \"example.com.\"\n",
+		"rp id label starts with -":    "[passkeys]\nrp_id = \"-a.example.com\"\norigins = [\"https://-a.example.com\"]\n",
+		"rp name is empty":             "[passkeys]\nrp_name = \"\"\n",
+		"rp name is long":              "[passkeys]\nrp_name = \"" + strings.Repeat("x", 65) + "\"\n",
+		"rp name has a control":        "[passkeys]\nrp_name = \"a\\u0007b\"\n",
+		"no origins":                   "[passkeys]\norigins = []\n",
+		"too many origins":             "[passkeys]\norigins = [\"https://localhost:1\",\"https://localhost:2\",\"https://localhost:3\",\"https://localhost:4\",\"https://localhost:5\",\"https://localhost:6\",\"https://localhost:7\",\"https://localhost:8\",\"https://localhost:9\"]\n",
+		"http origin":                  "[passkeys]\norigins = [\"http://localhost:8443\"]\n",
+		"origin with a path":           "[passkeys]\norigins = [\"https://localhost:8443/app\"]\n",
+		"origin with a slash":          "[passkeys]\norigins = [\"https://localhost:8443/\"]\n",
+		"origin with a query":          "[passkeys]\norigins = [\"https://localhost:8443?x=1\"]\n",
+		"origin with a user":           "[passkeys]\norigins = [\"https://user@localhost:8443\"]\n",
+		"origin with the default port": "[passkeys]\norigins = [\"https://localhost:443\"]\n",
+		"origin with port zero":        "[passkeys]\norigins = [\"https://localhost:0\"]\n",
+		"origin with a huge port":      "[passkeys]\norigins = [\"https://localhost:65536\"]\n",
+		"origin with a leading zero":   "[passkeys]\norigins = [\"https://localhost:08443\"]\n",
+		"origin with an empty port":    "[passkeys]\norigins = [\"https://localhost:\"]\n",
+		"origin with a capital scheme": "[passkeys]\norigins = [\"HTTPS://localhost:8443\"]\n",
+		"rp id and origin in capitals": "[passkeys]\nrp_id = \"Localhost\"\norigins = [\"https://Localhost:8443\"]\n",
+		"origin with capitals":         "[passkeys]\norigins = [\"https://LOCALHOST:8443\"]\n",
+		"origin of another host":       "[passkeys]\norigins = [\"https://example.com\"]\n",
+		"origin of a look-alike":       "[passkeys]\nrp_id = \"example.com\"\norigins = [\"https://notexample.com\"]\n",
+		"origin of an address":         "[passkeys]\norigins = [\"https://127.0.0.1:8443\"]\n",
+		"origin with a space":          "[passkeys]\norigins = [\"https://localhost:8443 \"]\n",
+		"origin twice":                 "[passkeys]\norigins = [\"https://localhost:8443\",\"https://localhost:8443\"]\n",
+		"origin is not a url":          "[passkeys]\norigins = [\"localhost\"]\n",
+		"short ceremony":               "[passkeys]\nceremony_timeout = \"29s\"\n",
+		"long ceremony":                "[passkeys]\nceremony_timeout = \"31m\"\n",
+		"no ceremonies":                "[passkeys]\nmax_ceremonies = 0\n",
+		"too many ceremonies":          "[passkeys]\nmax_ceremonies = 1025\n",
+		"no passkeys":                  "[passkeys]\nmax_passkeys = 0\n",
+		"too many passkeys":            "[passkeys]\nmax_passkeys = 65\n",
+		"idle under a minute":          "[passkeys]\nsession_idle_timeout = \"59s\"\n",
+		"a day and a second":           "[passkeys]\nsession_lifetime = \"24h1s\"\nsession_idle_timeout = \"15m\"\n",
+		"idle over the lifetime":       "[passkeys]\nsession_lifetime = \"10m\"\nsession_idle_timeout = \"11m\"\n",
+		"no sessions":                  "[passkeys]\nmax_sessions = 0\n",
+		"too many sessions":            "[passkeys]\nmax_sessions = 257\n",
+		"no failed logins":             "[passkeys]\nmax_failed_logins = 0\n",
+		"too many failed logins":       "[passkeys]\nmax_failed_logins = 1001\n",
+		"no window":                    "[passkeys]\nfailed_login_window = \"0s\"\n",
+		"a day and a second window":    "[passkeys]\nfailed_login_window = \"24h1s\"\n",
+		"unknown key":                  "[passkeys]\nrp_name_ = \"x\"\n",
+	}
+	for name, in := range cases {
+		if _, err := Parse([]byte(in)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestPasskeySettingsAcceptTheirEdges(t *testing.T) {
+	cases := map[string]string{
+		"a vault on its own name": "[passkeys]\nrp_id = \"vault.example.com\"\norigins = [\"https://vault.example.com\"]\n",
+		"a name below the rp id":  "[passkeys]\nrp_id = \"example.com\"\norigins = [\"https://vault.example.com:9443\", \"https://example.com\"]\n",
+		"the largest port":        "[passkeys]\norigins = [\"https://localhost:65535\"]\n",
+		"the smallest port":       "[passkeys]\norigins = [\"https://localhost:1\"]\n",
+		"eight origins":           "[passkeys]\norigins = [\"https://localhost:1\",\"https://localhost:2\",\"https://localhost:3\",\"https://localhost:4\",\"https://localhost:5\",\"https://localhost:6\",\"https://localhost:7\",\"https://localhost:8\"]\n",
+		"a one-character name":    "[passkeys]\nrp_name = \"x\"\n",
+		"the longest name":        "[passkeys]\nrp_name = \"" + strings.Repeat("x", 64) + "\"\n",
+		"the shortest ceremony":   "[passkeys]\nceremony_timeout = \"30s\"\n",
+		"the longest ceremony":    "[passkeys]\nceremony_timeout = \"30m\"\n",
+		"the longest login":       "[passkeys]\nsession_lifetime = \"24h\"\nsession_idle_timeout = \"24h\"\n",
+		"the shortest idle":       "[passkeys]\nsession_idle_timeout = \"1m\"\n",
+		"idle equal to lifetime":  "[passkeys]\nsession_lifetime = \"15m\"\nsession_idle_timeout = \"15m\"\n",
+		"the largest numbers":     "[passkeys]\nmax_ceremonies = 1024\nmax_passkeys = 64\nmax_sessions = 256\nmax_failed_logins = 1000\nfailed_login_window = \"24h\"\n",
+		"the smallest numbers":    "[passkeys]\nmax_ceremonies = 1\nmax_passkeys = 1\nmax_sessions = 1\nmax_failed_logins = 1\nfailed_login_window = \"1s\"\n",
+	}
+	for name, in := range cases {
+		if _, err := Parse([]byte(in)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestPasskeyDefaultsAreShortAndLocal(t *testing.T) {
+	p := Default().Passkeys
+	if p.RPID != "localhost" || len(p.Origins) != 1 || p.Origins[0] != "https://localhost:8443" {
+		t.Fatalf("the default passkeys are for another address: %+v", p)
+	}
+	// The default origin is the default listen address, and the default names
+	// include its host, so the app that the vault serves can use a passkey.
+	d := Default()
+	if !strings.HasSuffix(d.Server.Listen, ":8443") {
+		t.Fatal("the default origin names a port the vault does not listen on")
+	}
+	if p.SessionLifetime.D() > 8*time.Hour || p.SessionIdleTimeout.D() > time.Hour {
+		t.Fatal("a login is no longer short by default")
+	}
+}

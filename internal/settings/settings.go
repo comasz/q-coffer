@@ -54,6 +54,7 @@ type Settings struct {
 	Limits     Limits     `toml:"limits"`
 	Store      Store      `toml:"store"`
 	Audit      Audit      `toml:"audit"`
+	Passkeys   Passkeys   `toml:"passkeys"`
 	BreakGlass BreakGlass `toml:"break_glass"`
 	Hints      []Hint     `toml:"format_hints"`
 }
@@ -172,6 +173,48 @@ type Audit struct {
 	PageSize int `toml:"page_size"`
 }
 
+// Passkeys controls how the owner logs in with a passkey, and how long a login
+// lasts. A passkey is made for one web address (the relying party), and the
+// browser will not offer it to any other, which is what makes it hard to phish:
+// so the address the owner opens the app at has to be named here.
+type Passkeys struct {
+	// RPID is the host name passkeys are made for, in lower case: a plain host
+	// name and never an address, because browsers do not make passkeys for
+	// those. "localhost" for personal mode. The address the owner opens the app
+	// at must be this name or a name below it. Changing it later makes the
+	// passkeys that were registered unusable.
+	RPID string `toml:"rp_id"`
+	// RPName is the name the passkey is shown with, 1 to 64 characters.
+	RPName string `toml:"rp_name"`
+	// Origins are the web addresses the app is opened at, such as
+	// "https://localhost:8443": the scheme is https, then the host (rp_id or a
+	// name below it) and the port if it is not 443, and nothing after it. A passkey
+	// answer that comes from any other address is refused. One to eight.
+	Origins []string `toml:"origins"`
+	// CeremonyTimeout is how long the owner has to answer the browser's prompt
+	// to add a passkey or to log in, 30 seconds to 30 minutes.
+	CeremonyTimeout Duration `toml:"ceremony_timeout"`
+	// MaxCeremonies is the most logins the vault waits for at one time, 1 to
+	// 1024. When more are begun, the oldest is dropped.
+	MaxCeremonies int `toml:"max_ceremonies"`
+	// MaxPasskeys is the most passkeys the owner may register, 1 to 64.
+	MaxPasskeys int `toml:"max_passkeys"`
+	// SessionLifetime is the longest a login lasts, however busy it is, and
+	// SessionIdleTimeout how long it lasts without a request. Both are short on
+	// purpose: one minute to 24 hours, and the idle time is not longer than the
+	// lifetime. A login never outlives a restart of the server.
+	SessionLifetime    Duration `toml:"session_lifetime"`
+	SessionIdleTimeout Duration `toml:"session_idle_timeout"`
+	// MaxSessions is the most logins at one time, 1 to 256. When more are made,
+	// the one that has been idle the longest ends.
+	MaxSessions int `toml:"max_sessions"`
+	// MaxFailedLogins is the most failed logins written to the audit log in one
+	// FailedLoginWindow, 1 to 1000. More fail in the same way but leave no entry,
+	// so that somebody who can reach the vault cannot fill the log.
+	MaxFailedLogins   int      `toml:"max_failed_logins"`
+	FailedLoginWindow Duration `toml:"failed_login_window"`
+}
+
 // BreakGlass holds the defaults for break-glass items.
 type BreakGlass struct {
 	ShowFor       Duration `toml:"show_for"`
@@ -212,6 +255,19 @@ func Default() Settings {
 		},
 		Store: Store{BusyTimeout: Duration(5 * time.Second)},
 		Audit: Audit{PageSize: 500},
+		Passkeys: Passkeys{
+			RPID:               "localhost",
+			RPName:             "q-coffer",
+			Origins:            []string{"https://localhost:8443"},
+			CeremonyTimeout:    Duration(5 * time.Minute),
+			MaxCeremonies:      64,
+			MaxPasskeys:        16,
+			SessionLifetime:    Duration(time.Hour),
+			SessionIdleTimeout: Duration(15 * time.Minute),
+			MaxSessions:        16,
+			MaxFailedLogins:    10,
+			FailedLoginWindow:  Duration(10 * time.Minute),
+		},
 		BreakGlass: BreakGlass{
 			ShowFor:       Duration(time.Minute),
 			WaitingPeriod: 0,
@@ -332,6 +388,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Audit.PageSize < 1 || s.Audit.PageSize > maxAuditPage {
 		return fmt.Errorf("audit.page_size must be between 1 and %d", maxAuditPage)
+	}
+	if err := s.Passkeys.validate(); err != nil {
+		return err
 	}
 	for name, v := range map[string]int{
 		"limits.max_secret_bytes":         s.Limits.MaxSecretBytes,

@@ -17,6 +17,7 @@ var pinnedActions = map[Action]string{
 	40: "VaultLocked", 41: "VaultUnlocked", 42: "DeviceAdded",
 	50: "BreakGlassRequested", 51: "BreakGlassApproved", 52: "BreakGlassCancelled", 53: "BreakGlassOpened", 54: "BreakGlassDrill",
 	60: "ServerStarted", 61: "ServerStopped",
+	70: "OwnerLoggedIn", 71: "PasskeyAdded", 72: "PasskeyRemoved",
 }
 
 func TestActionNumbersAreNeverReused(t *testing.T) {
@@ -29,6 +30,7 @@ func TestActionNumbersAreNeverReused(t *testing.T) {
 		BreakGlassRequested: "BreakGlassRequested", BreakGlassApproved: "BreakGlassApproved",
 		BreakGlassCancelled: "BreakGlassCancelled", BreakGlassOpened: "BreakGlassOpened", BreakGlassDrill: "BreakGlassDrill",
 		ServerStarted: "ServerStarted", ServerStopped: "ServerStopped",
+		OwnerLoggedIn: "OwnerLoggedIn", PasskeyAdded: "PasskeyAdded", PasskeyRemoved: "PasskeyRemoved",
 	}
 	if len(consts) != len(pinnedActions) {
 		t.Fatalf("%d actions in the code, %d pinned: two share a number, or one is not pinned", len(consts), len(pinnedActions))

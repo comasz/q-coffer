@@ -150,3 +150,21 @@ modernc.org/strutil BSD-3-Clause
 modernc.org/token BSD-3-Clause
 golang.org/x/mod BSD-3-Clause
 github.com/google/pprof Apache-2.0  # also BSD-3-Clause parts
+# The WebAuthn library that checks the owner's passkey (docs/01-crypto-spec.md,
+# "Passkeys and sessions"), and what it needs. These are compiled into q-coffer
+# (and its tests): webauthn, x, cbor, jwt, go-tpm, msgp, fwd, float16 and, from
+# before, uuid and mapstructure. go-webauthn/x holds three packages of other
+# origin that each carry their own licence file: revoke (BSD-2-Clause), and
+# secp256k1 and blake256 (ISC); every licence read from the module's own files.
+github.com/go-webauthn/webauthn BSD-3-Clause
+github.com/go-webauthn/x BSD-3-Clause  # also BSD-2-Clause (revoke) and ISC (secp256k1, blake256)
+github.com/fxamacker/cbor/v2 MIT
+github.com/golang-jwt/jwt/v5 MIT
+github.com/google/go-tpm Apache-2.0
+github.com/tinylib/msgp MIT
+github.com/philhofer/fwd MIT
+github.com/x448/float16 MIT
+# In the graph because the library's go.mod names them; not compiled into anything.
+github.com/google/go-tpm-tools Apache-2.0  # also BSD-3-Clause; the simulator below it is BSD-2-Clause
+github.com/google/go-cmp BSD-3-Clause
+go.uber.org/mock Apache-2.0

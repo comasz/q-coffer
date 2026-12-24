@@ -33,6 +33,11 @@ Stop it with Ctrl-C.
                    (default: a folder called "server" next to the vault)
   --config FILE    a settings file (the defaults are used without one)
 
+The owner logs in with a passkey: the host name and the web addresses of the
+[passkeys] settings must be the ones the app is opened at (the defaults are for
+https://localhost:8443). Adding a passkey needs a request signed with the
+owner's key.
+
 The first start makes the server's keys. Copy server-signing.pub from the data
 folder to a place that is not this computer: it is what proves, later, that the
 audit log is the one this server wrote. Give tls.crt to whatever connects to the
@@ -90,7 +95,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		return fail("%v", err)
 	}
-	srv, err := server.New(server.Options{Settings: cfg, Certificate: state.Certificate, Store: st})
+	srv, err := server.New(server.Options{Settings: cfg, Certificate: state.Certificate, Store: st, Log: log})
 	if err != nil {
 		return fail("%v", err)
 	}
