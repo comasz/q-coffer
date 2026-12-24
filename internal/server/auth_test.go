@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/comasz/q-coffer/internal/audit"
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/settings"
 	"github.com/comasz/q-coffer/internal/store"
@@ -44,6 +45,9 @@ type signedFixture struct {
 	agent    signer
 	device   signer
 	recovery store.ID
+	// log is the audit log the server writes to, and serverKey its public half.
+	log       *audit.Log
+	serverKey crypto.VerifyingKey
 }
 
 func (f *signedFixture) now() time.Time { return time.Unix(f.clock.Load(), 0) }
@@ -80,7 +84,16 @@ func startSigned(t *testing.T, mutate func(*settings.Settings), routes func(*Ser
 	if err := st.AddPublicKey(context.Background(), store.PublicKey{ID: f.recovery, Kind: store.KeyRecovery, Recipient: rcpt, AddedAt: authNow}); err != nil {
 		t.Fatal(err)
 	}
-	f.running = startWith(t, mutate, func(o *Options) { o.Store, o.Now = st, f.now }, func(s *Server) {
+	logKey, err := crypto.NewSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(logKey.Destroy)
+	if f.log, err = audit.New(st, logKey, f.now); err != nil {
+		t.Fatal(err)
+	}
+	f.serverKey = logKey.VerifyingKey()
+	f.running = startWith(t, mutate, func(o *Options) { o.Store, o.Now, o.Log = st, f.now, f.log }, func(s *Server) {
 		if routes != nil {
 			routes(s, f)
 		}

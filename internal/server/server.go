@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/comasz/q-coffer/internal/audit"
+	"github.com/comasz/q-coffer/internal/passkey"
 	"github.com/comasz/q-coffer/internal/settings"
 	"github.com/comasz/q-coffer/internal/store"
 )
@@ -28,6 +30,11 @@ type Options struct {
 	// are checked against and the nonces of the requests already accepted. Without
 	// one every protected address answers 503.
 	Store *store.Store
+	// Log is the audit log. Everything the owner does that must leave a line (a
+	// login, adding or removing a passkey) is written to it before it is done, and
+	// is refused when the line cannot be written. Without one those addresses
+	// answer 503.
+	Log *audit.Log
 	// Now is the server's clock, for the time of a signed request. Nil means
 	// [time.Now]. Only tests set it.
 	Now func() time.Time
@@ -45,6 +52,16 @@ type Server struct {
 	mux    *http.ServeMux
 	store  *store.Store
 	now    func() time.Time
+
+	// The owner's passkey login: the service that checks the browser's answers,
+	// the ceremonies and sessions it keeps in memory, the audit log, the web
+	// addresses the app may be opened at and the failed logins already written.
+	pk         *passkey.Service
+	ceremonies *passkey.Ceremonies
+	sessions   *passkey.Sessions
+	audit      *audit.Log
+	origins    map[string]bool
+	failures   *failureWindow
 }
 
 // New returns a server for the options, or says in plain language why it cannot
@@ -69,7 +86,25 @@ func New(o Options) (*Server, error) {
 	if now == nil {
 		now = time.Now
 	}
-	s := &Server{set: o.Settings, tlsCfg: cfg, hosts: hosts, log: log, mux: http.NewServeMux(), store: o.Store, now: now}
+	pk, err := passkey.New(passkey.Config{
+		RPID: o.Settings.Passkeys.RPID, RPName: o.Settings.Passkeys.RPName,
+		Origins: o.Settings.Passkeys.Origins, Timeout: o.Settings.Passkeys.CeremonyTimeout.D(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	pks := o.Settings.Passkeys
+	origins := map[string]bool{}
+	for _, origin := range pks.Origins {
+		origins[origin] = true
+	}
+	s := &Server{
+		set: o.Settings, tlsCfg: cfg, hosts: hosts, log: log, mux: http.NewServeMux(), store: o.Store, now: now,
+		pk: pk, audit: o.Log, origins: origins,
+		ceremonies: passkey.NewCeremonies(pks.MaxCeremonies, pks.CeremonyTimeout.D()),
+		sessions:   passkey.NewSessions(pks.MaxSessions, pks.SessionLifetime.D(), pks.SessionIdleTimeout.D()),
+		failures:   &failureWindow{max: pks.MaxFailedLogins, window: pks.FailedLoginWindow.D()},
+	}
 	s.routes()
 	return s, nil
 }
