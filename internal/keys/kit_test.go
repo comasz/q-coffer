@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/makiuchi-d/gozxing"
@@ -617,4 +618,46 @@ func TestTheKitsFolderIsFlushedAndAFailureTakesTheKitBack(t *testing.T) {
 	if _, err := os.Stat(path2); err == nil {
 		t.Fatal("a kit that could not be made durable was left behind")
 	}
+}
+
+// FuzzKitCheck feeds what a person could type, or a stream could send, to the
+// check of the end of the recovery key. Whatever it is: no panic, and an answer
+// is accepted only when it is the end of the key in ASCII, with any whitespace
+// ignored, and nothing else.
+func FuzzKitCheck(f *testing.F) {
+	// A key-shaped text built here, so that no key-looking literal is in the source.
+	key := "AGE-SECRET-" + "KEY-PQ-1" + strings.Repeat("QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", 2)[:58]
+	k := &Kit{key: []byte(key)}
+	end := key[len(key)-6:]
+	for _, seed := range []string{end, strings.ToLower(end), " " + end + "\n", end[1:], "", "ſ", "\xff\xfe", end + end, "Q Q"} {
+		f.Add(seed, 6)
+	}
+	f.Add(end[2:], 4)
+	f.Add(end, 0)
+	f.Add(end, -1)
+	f.Add(end, 1<<20)
+	f.Fuzz(func(t *testing.T, typed string, n int) {
+		if !k.Check(typed, n) {
+			return
+		}
+		if n < 1 || n > len(key) {
+			t.Fatalf("an answer was accepted for %d characters", n)
+		}
+		var folded strings.Builder
+		for _, r := range typed {
+			switch {
+			case unicode.IsSpace(r):
+			case r < 0x80:
+				if r >= 'a' && r <= 'z' {
+					r -= 'a' - 'A'
+				}
+				folded.WriteRune(r)
+			default:
+				t.Fatalf("an answer with the character U+%04X was accepted", r)
+			}
+		}
+		if folded.String() != key[len(key)-n:] {
+			t.Fatalf("an answer was accepted that is not the end of the key")
+		}
+	})
 }
