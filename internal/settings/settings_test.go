@@ -274,3 +274,39 @@ func TestPasskeyDefaultsAreShortAndLocal(t *testing.T) {
 		t.Fatal("a login is no longer short by default")
 	}
 }
+
+func TestRecoverySettingsRefusals(t *testing.T) {
+	cases := map[string]string{
+		"no characters":       "[recovery]\nconfirm_characters = 0\n",
+		"negative characters": "[recovery]\nconfirm_characters = -1\n",
+		"one character":       "[recovery]\nconfirm_characters = 1\n",
+		"three characters":    "[recovery]\nconfirm_characters = 3\n",
+		"too many characters": "[recovery]\nconfirm_characters = 17\n",
+		"no attempts":         "[recovery]\nconfirm_attempts = 0\n",
+		"too many attempts":   "[recovery]\nconfirm_attempts = 11\n",
+		"unknown key":         "[recovery]\nconfirm_character = 4\n",
+	}
+	for name, in := range cases {
+		if _, err := Parse([]byte(in)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestRecoverySettingsAcceptTheirEdges(t *testing.T) {
+	for name, in := range map[string]string{
+		"the smallest": "[recovery]\nconfirm_characters = 4\nconfirm_attempts = 1\n",
+		"the largest":  "[recovery]\nconfirm_characters = 16\nconfirm_attempts = 10\n",
+	} {
+		if _, err := Parse([]byte(in)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestRecoveryDefaultsAskForFourCharactersThreeTimes(t *testing.T) {
+	r := Default().Recovery
+	if r.ConfirmCharacters != 4 || r.ConfirmAttempts != 3 {
+		t.Fatalf("the defaults are not the documented ones: %+v", r)
+	}
+}

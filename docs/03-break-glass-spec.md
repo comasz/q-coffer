@@ -53,4 +53,4 @@ Break glass only helps if it works when needed. Every 90 days, the app suggests 
 
 ## Recovery kit
 
-The recovery kit can always open break-glass items directly. It is the last resort if the phone, the passkey and the server are all gone. The kit is printed during setup and should be stored offline, for example in a safe.
+The recovery kit can always open break-glass items directly. It is the last resort if the phone, the passkey and the server are all gone. The kit is printed during setup and should be stored offline, for example in a safe. What is on it, and what it can and cannot do, is in [the app spec](04-app-spec.md#the-recovery-kit); it is the one place the recovery key is kept, so a break-glass item that was sealed to the break-glass identity and the recovery identity only can be opened from the kit alone.

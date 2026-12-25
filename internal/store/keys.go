@@ -47,6 +47,17 @@ type PublicKey struct {
 // once: a key that is already known under another id is refused, so one key
 // can never hold two roles.
 func (s *Store) AddPublicKey(ctx context.Context, k PublicKey) error {
+	return insertKey(ctx, s.db, k)
+}
+
+// execer is what a database and a transaction have in common.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// insertKey checks a public key and writes it with db, which is the database or
+// a transaction of it.
+func insertKey(ctx context.Context, db execer, k PublicKey) error {
 	if k.ID.IsZero() {
 		return fmt.Errorf("%w: a key needs an id", ErrInvalid)
 	}
@@ -63,7 +74,7 @@ func (s *Store) AddPublicKey(ctx context.Context, k PublicKey) error {
 	if !k.Recipient.IsZero() {
 		recipient = []byte(k.Recipient.String())
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := db.ExecContext(ctx,
 		`INSERT INTO public_keys (id, kind, verifying_key, recipient, created_at) VALUES (?, ?, ?, ?, ?)`,
 		k.ID[:], int(k.Kind), signing, recipient, k.AddedAt.Unix())
 	if err != nil {

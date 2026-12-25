@@ -55,6 +55,7 @@ type Settings struct {
 	Store      Store      `toml:"store"`
 	Audit      Audit      `toml:"audit"`
 	Passkeys   Passkeys   `toml:"passkeys"`
+	Recovery   Recovery   `toml:"recovery"`
 	BreakGlass BreakGlass `toml:"break_glass"`
 	Hints      []Hint     `toml:"format_hints"`
 }
@@ -268,6 +269,7 @@ func Default() Settings {
 			MaxFailedLogins:    10,
 			FailedLoginWindow:  Duration(10 * time.Minute),
 		},
+		Recovery: Recovery{ConfirmCharacters: 4, ConfirmAttempts: 3},
 		BreakGlass: BreakGlass{
 			ShowFor:       Duration(time.Minute),
 			WaitingPeriod: 0,
@@ -390,6 +392,9 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("audit.page_size must be between 1 and %d", maxAuditPage)
 	}
 	if err := s.Passkeys.validate(); err != nil {
+		return err
+	}
+	if err := s.Recovery.validate(); err != nil {
 		return err
 	}
 	for name, v := range map[string]int{
