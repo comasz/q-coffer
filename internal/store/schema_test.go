@@ -145,7 +145,11 @@ func TestSchemaIsPinned(t *testing.T) {
 		"passkeys.sign_count INTEGER",       // the device's use counter
 		"passkeys.flags INTEGER",            // copyable, copied
 		"passkeys.created_at INTEGER",
-		"passkeys.last_used_at INTEGER", // 0 before the first login
+		"passkeys.last_used_at INTEGER",    // 0 before the first login
+		"breakglass_shares.key_id BLOB",    // the break-glass key entry the share belongs to
+		"breakglass_shares.holder INTEGER", // 1 the owner's share (sealed), 2 the server's
+		"breakglass_shares.share BLOB",     // sealed to the owner, or a share of the key
+		"breakglass_shares.created_at INTEGER",
 		"public_keys.created_at INTEGER",
 		"public_keys.id BLOB",
 		"public_keys.kind INTEGER",
