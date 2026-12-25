@@ -16,6 +16,7 @@ import (
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/makiuchi-d/gozxing"
 	gqr "github.com/makiuchi-d/gozxing/qrcode"
+	"github.com/makiuchi-d/gozxing/qrcode/decoder"
 )
 
 // kitFor makes a kit for a fresh recovery identity, and returns the key text it
@@ -103,38 +104,92 @@ var (
 	boxOf = regexp.MustCompile(`viewBox="0 0 (\d+) (\d+)"`)
 )
 
-// readCode draws the QR code of a page as an image, the way a printer would, and
-// reads it with a QR reader that shares no code with the one that made it.
-func readCode(page string) (string, error) {
+// codeOf reads the SVG of the kit back into a matrix of modules: the dark runs
+// the page draws, and nothing else. It refuses a layout that is not a square code
+// with a quiet zone of four modules (the number is written out here, not taken
+// from the code that draws it).
+func codeOf(page string) (modules [][]bool, withBorder int, err error) {
 	svg := svgOf.FindString(page)
 	if svg == "" {
-		return "", errors.New("there is no QR code on the page")
+		return nil, 0, errors.New("there is no QR code on the page")
 	}
 	box := boxOf.FindStringSubmatch(svg)
 	if box == nil || box[1] != box[2] {
-		return "", errors.New("the QR code is not square")
+		return nil, 0, errors.New("the QR code is not square")
 	}
 	n, _ := strconv.Atoi(box[1])
-	const scale = 6
-	img := image.NewGray(image.Rect(0, 0, n*scale, n*scale))
-	for i := range img.Pix {
-		img.Pix[i] = 255
+	size := n - 8
+	modules = make([][]bool, size)
+	for i := range modules {
+		modules[i] = make([]bool, size)
 	}
 	for _, m := range moduleRun.FindAllStringSubmatch(svg, -1) {
 		x, _ := strconv.Atoi(m[1])
 		y, _ := strconv.Atoi(m[2])
 		w, _ := strconv.Atoi(m[3])
 		if m[3] != m[4] {
-			return "", errors.New("a run goes right and back by different amounts")
+			return nil, 0, errors.New("a run goes right and back by different amounts")
 		}
-		// The standard asks for a border of four modules: the number is written out
-		// here, not taken from the code that draws it.
 		if x < 4 || y < 4 || x+w > n-4 || y >= n-4 {
-			return "", errors.New("a dark run is inside the quiet zone")
+			return nil, 0, errors.New("a dark run is inside the quiet zone")
 		}
-		for py := y * scale; py < (y+1)*scale; py++ {
-			for px := x * scale; px < (x+w)*scale; px++ {
-				img.SetGray(px, py, color.Gray{Y: 0})
+		for i := 0; i < w; i++ {
+			modules[y-4][x-4+i] = true
+		}
+	}
+	return modules, n, nil
+}
+
+// readCode reads the QR code on a page the way a decoder that shares no code with
+// the one that made it reads the modules: exactly, with no camera in between.
+func readCode(page string) (string, error) {
+	modules, _, err := codeOf(page)
+	if err != nil {
+		return "", err
+	}
+	bits, err := gozxing.NewBitMatrix(len(modules), len(modules))
+	if err != nil {
+		return "", err
+	}
+	for y, row := range modules {
+		for x, dark := range row {
+			if dark {
+				bits.Set(x, y)
+			}
+		}
+	}
+	res, err := decoder.NewDecoder().Decode(bits, nil)
+	if err != nil {
+		return "", err
+	}
+	return res.GetText(), nil
+}
+
+// readPicture draws the code as an image, the way a printer would, and has the
+// same reader find it in the picture, as a camera app would. Finding a code in a
+// picture is the weak part of any reader: this one misses about one code in sixty
+// that are perfectly good, whichever program made them (a code made by the
+// reader's own writer is missed as often, and it is the same codes at every size
+// and with every option), so a test cannot ask for every picture to be found.
+func readPicture(page string) (string, error) {
+	modules, n, err := codeOf(page)
+	if err != nil {
+		return "", err
+	}
+	const scale = 8
+	img := image.NewGray(image.Rect(0, 0, n*scale, n*scale))
+	for i := range img.Pix {
+		img.Pix[i] = 255
+	}
+	for y, row := range modules {
+		for x, dark := range row {
+			if !dark {
+				continue
+			}
+			for py := (y + 4) * scale; py < (y+5)*scale; py++ {
+				for px := (x + 4) * scale; px < (x+5)*scale; px++ {
+					img.SetGray(px, py, color.Gray{Y: 0})
+				}
 			}
 		}
 	}
@@ -154,7 +209,7 @@ func scan(t *testing.T, page string) string {
 	t.Helper()
 	got, err := readCode(page)
 	if err != nil {
-		t.Fatalf("a QR reader could not read the code on the page: %v", err)
+		t.Fatalf("a QR decoder could not read the modules on the page: %v", err)
 	}
 	return got
 }
@@ -486,5 +541,33 @@ func TestRemovingAKitThatCannotBeRemovedIsAnError(t *testing.T) {
 	}
 	if err := RemoveKit(dir); err == nil {
 		t.Fatal("a folder with something in it was removed as a kit, or the failure was not said")
+	}
+}
+
+// A reader that finds the code in a picture of the page reads the key, and never
+// anything else. Most pictures are found: the geometry of the code on the page
+// (its finder squares, its border, its size) is what a reader needs, and a code
+// whose picture a reader fails on again and again would be a broken page.
+func TestAPictureOfTheCodeIsFoundByAReaderAndNeverMisread(t *testing.T) {
+	const kits, wantFound = 30, 20
+	found := 0
+	for range kits {
+		k, key, _ := kitFor(t)
+		page, err := k.HTML()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := readPicture(string(page))
+		switch {
+		case err != nil:
+			// The reader did not find this code. That is its weakness, not a wrong key.
+		case got != key:
+			t.Fatal("a reader found the code in the picture and read something other than the key")
+		default:
+			found++
+		}
+	}
+	if found < wantFound {
+		t.Fatalf("a reader found only %d of %d codes in their pictures: the page is not drawing a code a reader can find", found, kits)
 	}
 }

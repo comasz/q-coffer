@@ -309,7 +309,7 @@ func TestLoadingRefusesWhatIsNotExactlyWhatWasSaved(t *testing.T) {
 		"identity file of one line":    {[]byte("not a key\n"), seed},
 		"a classic identity":           {classic, seed},
 		"two identities":               {twoKeys, seed},
-		"a huge identity file":         {bytes.Repeat([]byte("# x\n"), maxIdentityFile), seed},
+		"a huge identity file":         {append(bytes.Clone(idFile), bytes.Repeat([]byte("# x\n"), maxIdentityFile)...), seed},
 		"signing seed too short":       {idFile, seed[:len(seed)-1]},
 		"signing seed too long":        {idFile, append(bytes.Clone(seed), 0)},
 		"signing seed of zeros":        {idFile, zeroSeed},
@@ -590,5 +590,23 @@ func TestTheCreatedTimeIsWrittenInUTC(t *testing.T) {
 	first := strings.SplitN(string(readFile(t, filepath.Join(d.Path(), OwnerIdentityFile))), "\n", 2)[0]
 	if first != "# created: 2026-12-25T10:30:15Z" {
 		t.Fatalf("the identity file says %q", first)
+	}
+}
+
+func TestAFolderThatCannotBeLookedInIsAnErrorAndNotNoKeys(t *testing.T) {
+	noMode(t)
+	if os.Geteuid() == 0 {
+		t.Skip("the superuser can look in any folder")
+	}
+	d := newDir(t)
+	if err := os.Chmod(d.Path(), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(d.Path(), 0o700) }) //nolint:gosec // a folder needs its search bit back so that the test can clean up
+	if has, err := d.HasOwner(); err == nil {
+		t.Fatalf("a folder that cannot be looked in said it holds no keys: %v", has)
+	}
+	if err := d.SaveOwner(newOwner(t), madeAt); err == nil {
+		t.Fatal("keys were saved in a folder that cannot be looked in")
 	}
 }

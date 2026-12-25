@@ -952,3 +952,36 @@ func TestTheCheckAfterwardsCatchesAKeyOfAnotherKind(t *testing.T) {
 		}
 	}
 }
+
+// A key file that reads back as other keys than were written (a bad disk, a full
+// one, a filesystem that changes what it is given) must stop the setup before the
+// vault is told anything, and take back what was written.
+func TestKeysThatReadBackDifferentAreNotKept(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	old := linkNew
+	t.Cleanup(func() { linkNew = old })
+	stranger := newOwner(t)
+	linkNew = func(from, to string) error {
+		if err := old(from, to); err != nil {
+			return err
+		}
+		if filepath.Base(to) == OwnerSigningFile {
+			seed, err := stranger.Signing.Export()
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(to, seed, 0o600)
+		}
+		return nil
+	}
+	s := confirmedSetup(t)
+	err := s.Keep(ctx, f.where())
+	if err == nil || !strings.Contains(err.Error(), "reading them back gave other keys") {
+		t.Fatalf("keys that read back different gave %v", err)
+	}
+	f.requireNothingKept("keys that read back different")
+	if n := len(f.entries()); n != 0 {
+		t.Fatalf("%d audit entries were written for keys that were not kept", n)
+	}
+}
