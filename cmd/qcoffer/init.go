@@ -92,7 +92,7 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 
 	// Nothing is made until every place is known to be free, so that the owner is
 	// never asked to print a kit for a setup that cannot be kept.
-	dir, err := keys.OpenDir(*keysDir)
+	dir, err := openKeysDir(*keysDir, cfg)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -104,6 +104,16 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	where := keys.Where{Store: st, Dir: dir}
 	if err := where.CheckFree(ctx); err != nil {
 		return fail("%s", setupRefusal(err, *keysDir))
+	}
+	// The keychain is asked now, while the owner is at the screen and before they
+	// are asked to print a kit: a keychain that is locked or refuses is found out
+	// here, not after the kit is written.
+	plan, err := dir.Plan(ctx)
+	if err != nil {
+		return fail("nothing was set up. %s", keychainRefusal(err))
+	}
+	if plan.Fallback != nil {
+		_, _ = fmt.Fprintf(stdout, "Note: %v.\nYour owner keys will be kept in files that only you can read. To make this an error instead, set keys.storage to \"keychain\" in the settings file.\n\n", plan.Fallback)
 	}
 	state, err := server.LoadState(*dataDir, cfg, time.Now())
 	if err != nil {
@@ -159,7 +169,12 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	_, _ = fmt.Fprintln(stdout)
 	_, _ = fmt.Fprintln(stdout, "q-coffer is set up.")
 	_, _ = fmt.Fprintf(stdout, "  Owner keys:       %s\n", *keysDir)
-	_, _ = fmt.Fprintln(stdout, "                    The private keys of this computer. Keep a copy somewhere safe and never share them.")
+	if setup.Protection() == keys.InKeychain {
+		_, _ = fmt.Fprintln(stdout, "                    The private keys of this computer, wrapped with a key in this computer's keychain: a copy of this folder alone opens nothing.")
+		_, _ = fmt.Fprintln(stdout, "                    If you lose that keychain (a new computer, a reset), you lose these keys, and your recovery kit is the way back to your secrets.")
+	} else {
+		_, _ = fmt.Fprintln(stdout, "                    The private keys of this computer, in files that only you can read. Keep a copy somewhere safe and never share them.")
+	}
 	_, _ = fmt.Fprintf(stdout, "  Recovery kit:     %s\n", *kitPath)
 	_, _ = fmt.Fprintln(stdout, "                    Print it, keep the paper offline, then delete this file.")
 	_, _ = fmt.Fprintf(stdout, "  Fingerprints:     owner key %s, recovery key %s\n", owner, recovery)

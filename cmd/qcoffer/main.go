@@ -49,6 +49,8 @@ func runWith(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return runServe(ctx, args[1:], stdout, stderr)
 	case "audit":
 		return runAudit(ctx, args[1:], stdout, stderr)
+	case "keys":
+		return runKeys(ctx, args[1:], stdout, stderr)
 	case "help", "--help", "-h":
 		usage(stdout)
 		return 0
@@ -68,6 +70,7 @@ Usage:
 Commands:
   audit     Check the audit log of a vault (audit verify)
   init      Set a new vault up: the owner's keys and the recovery kit
+  keys      Look after the owner's keys on this computer (keys check, keys protect)
   serve     Start the vault's server
   version   Print the version
   help      Show this help
