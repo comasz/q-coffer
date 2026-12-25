@@ -685,6 +685,12 @@ func TestTheCheckAfterwardsCatchesWhatWasNotKept(t *testing.T) {
 		"the break-glass key on record is another": func(s *Setup, rec *store.Setup) {
 			rec.BreakGlassRecipient = other.record.BreakGlassRecipient
 		},
+		"both shares are of another break-glass key": func(s *Setup, rec *store.Setup) {
+			// Rows as they should be, and two shares that belong together, but of a
+			// key that is not the one on record.
+			rec.OwnerShare = otherShare(s)
+			rec.ServerShare = other.record.ServerShare
+		},
 		"the owner's recipient on record is another": func(s *Setup, rec *store.Setup) {
 			rec.OwnerRecipient = other.record.OwnerRecipient
 		},
@@ -833,5 +839,116 @@ func TestShareLimitsHoldTheLargestShareThereCanBe(t *testing.T) {
 	}
 	if _, err := crypto.Seal(append(raw, 0), []crypto.Recipient{owner.Recipient()}, ShareLimits); err == nil {
 		t.Fatal("something larger than any share was sealed under the share limits")
+	}
+}
+
+func TestASetupKeepsItsTimeInUTC(t *testing.T) {
+	behind := time.FixedZone("behind", -5*3600)
+	s, err := NewSetup(madeAt.Add(-9 * time.Hour).In(behind)) // 00:30 UTC on the 25th
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Destroy()
+	if s.made.Location() != time.UTC || s.record.At.Location() != time.UTC || !s.made.Equal(madeAt.Add(-9*time.Hour)) {
+		t.Fatalf("the setup keeps its time as %v", s.made)
+	}
+	page, _ := s.Kit().HTML()
+	if !strings.Contains(string(page), "Made on 25 December 2026") {
+		t.Fatal("the kit says another day than UTC does")
+	}
+}
+
+func TestAnyKeyOfTheThreeRolesStopsASetupBeforeAnythingIsWritten(t *testing.T) {
+	for _, kind := range []store.KeyKind{store.KeyOwner, store.KeyRecovery, store.KeyBreakGlass} {
+		f := newFixture(t)
+		ctx := context.Background()
+		id := confirmedSetup(t)
+		if err := f.st.AddPublicKey(ctx, store.PublicKey{ID: store.ID{9}, Kind: kind, Recipient: id.record.OwnerRecipient, AddedAt: madeAt}); err != nil {
+			t.Fatal(err)
+		}
+		s := confirmedSetup(t)
+		if err := s.Keep(ctx, f.where()); !errors.Is(err, store.ErrAlreadySetUp) {
+			t.Errorf("kind %d: a setup of a vault with such a key gave %v", kind, err)
+		}
+		if entries, _ := os.ReadDir(f.dir.Path()); len(entries) != 0 {
+			t.Errorf("kind %d: %d key files were written before the refusal", kind, len(entries))
+		}
+		if n := len(f.entries()); n != 0 {
+			t.Errorf("kind %d: %d audit entries were written before the refusal", kind, n)
+		}
+	}
+}
+
+// Damage between the last write and the check: Keep must find it, must say that
+// the vault was set up, and must not take anything back, because the vault has
+// the setup and the keys are the only copy of the owner's.
+func TestAFailedCheckAfterTheSetupIsSaidAndTakesNothingBack(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	s := confirmedSetup(t)
+	old := beforeVerify
+	t.Cleanup(func() { beforeVerify = old })
+	called := 0
+	beforeVerify = func() {
+		called++
+		db := f.raw()
+		if _, err := db.Exec(`PRAGMA foreign_keys = OFF`); err != nil {
+			t.Error(err)
+		}
+		if _, err := db.Exec(`DELETE FROM breakglass_shares WHERE holder = 2`); err != nil {
+			t.Error(err)
+		}
+	}
+	err := s.Keep(ctx, f.where())
+	if !errors.Is(err, ErrCheckFailed) || called != 1 {
+		t.Fatalf("Keep gave %v after %d calls of the hook", err, called)
+	}
+	// What was written is still there: the keys in their folder, the rows, the entry.
+	if has, _ := f.dir.HasOwner(); !has {
+		t.Error("the owner's keys were taken back after the vault had been set up")
+	}
+	if got, _ := f.st.PublicKeys(ctx, store.KeyOwner); len(got) != 1 {
+		t.Error("the owner's key is gone from the vault")
+	}
+	if n := len(f.entries()); n != 1 {
+		t.Errorf("%d audit entries after a failed check, want the one for the setup", n)
+	}
+}
+
+func TestTheCheckAfterwardsCatchesAFolderWithTheRightIdentityAndOtherSigningKey(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	s := confirmedSetup(t)
+	if err := s.Keep(ctx, f.where()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.dir.RemoveOwner(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.dir.SaveOwner(&Owner{Identity: s.Owner().Identity, Signing: newOwner(t).Signing}, madeAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.verify(ctx, f.where()); !errors.Is(err, ErrCheckFailed) {
+		t.Fatalf("a folder with another signing key gave %v", err)
+	}
+}
+
+func TestTheCheckAfterwardsCatchesAKeyOfAnotherKind(t *testing.T) {
+	for name, set := range map[string]string{
+		"the owner's key is a device's":  `UPDATE public_keys SET kind = 5 WHERE kind = 1`,
+		"the recovery key is an agent's": `UPDATE public_keys SET kind = 4 WHERE kind = 2`,
+	} {
+		f := newFixture(t)
+		ctx := context.Background()
+		s := confirmedSetup(t)
+		if err := s.Keep(ctx, f.where()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.raw().Exec(set); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.verify(ctx, f.where()); !errors.Is(err, ErrCheckFailed) {
+			t.Errorf("%s: the check gave %v", name, err)
+		}
 	}
 }

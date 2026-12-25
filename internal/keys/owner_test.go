@@ -228,6 +228,9 @@ func TestALinkInThePlaceOfAKeyBlocksASaveAndIsNotWrittenThrough(t *testing.T) {
 		if err := os.Symlink(target, filepath.Join(d.Path(), name)); err != nil {
 			t.Fatal(err)
 		}
+		if has, err := d.HasOwner(); err != nil || !has {
+			t.Errorf("%s: a link in its place is not counted as a key: %v %v", name, has, err)
+		}
 		if err := d.SaveOwner(newOwner(t), madeAt); !errors.Is(err, ErrKeysExist) {
 			t.Errorf("%s: save gave %v", name, err)
 		}
@@ -574,5 +577,18 @@ func TestTwoOwnersAreTheSameOnlyWhenBothHalvesAre(t *testing.T) {
 		if got := sameKeys(c.x, c.y); got != c.want {
 			t.Errorf("%s: sameKeys = %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+func TestTheCreatedTimeIsWrittenInUTC(t *testing.T) {
+	d := newDir(t)
+	// Half past midnight in a zone 14 hours ahead is the afternoon before in UTC.
+	ahead := time.FixedZone("ahead", 14*3600)
+	if err := d.SaveOwner(newOwner(t), time.Date(2026, 12, 26, 0, 30, 15, 999, ahead)); err != nil {
+		t.Fatal(err)
+	}
+	first := strings.SplitN(string(readFile(t, filepath.Join(d.Path(), OwnerIdentityFile))), "\n", 2)[0]
+	if first != "# created: 2026-12-25T10:30:15Z" {
+		t.Fatalf("the identity file says %q", first)
 	}
 }

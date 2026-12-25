@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/makiuchi-d/gozxing"
@@ -51,7 +52,7 @@ func TestTheKitHoldsTheKeyOnceAsTextAndNothingElseSecret(t *testing.T) {
 	if !strings.Contains(string(page), `<div class="key">`+key+`</div>`) {
 		t.Fatal("the key is not in its own block")
 	}
-	for _, want := range []string{"Made on 25 December 2026", k.RecoveryFingerprint(), k.OwnerFingerprint(), "age -d -i recovery.key"} {
+	for _, want := range []string{"Made on 25 December 2026", "Recovery key: " + k.RecoveryFingerprint() + "<br>Owner key: " + k.OwnerFingerprint(), "age -d -i recovery.key"} {
 		if !strings.Contains(string(page), want) {
 			t.Errorf("the page does not say %q", want)
 		}
@@ -126,7 +127,9 @@ func readCode(page string) (string, error) {
 		if m[3] != m[4] {
 			return "", errors.New("a run goes right and back by different amounts")
 		}
-		if x < quietZone || y < quietZone || x+w > n-quietZone || y >= n-quietZone {
+		// The standard asks for a border of four modules: the number is written out
+		// here, not taken from the code that draws it.
+		if x < 4 || y < 4 || x+w > n-4 || y >= n-4 {
 			return "", errors.New("a dark run is inside the quiet zone")
 		}
 		for py := y * scale; py < (y+1)*scale; py++ {
@@ -244,8 +247,8 @@ func TestTheCodeHasItsQuietZoneAndTheRightSize(t *testing.T) {
 	// its alphanumeric mode: at error correction H that is a version 6 code of 41
 	// modules, with 4 blank modules on every side. In byte mode it would be
 	// version 9 or larger, so this also shows the compact mode was used.
-	if n != 41+2*quietZone {
-		t.Fatalf("the code is %d modules wide with its border, want %d", n, 41+2*quietZone)
+	if n != 41+2*4 {
+		t.Fatalf("the code is %d modules wide with its border, want %d", n, 41+2*4)
 	}
 }
 
@@ -454,5 +457,34 @@ func TestADestroyedKitWritesNoFile(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err == nil {
 		t.Fatal("a file was made for a destroyed kit")
+	}
+}
+
+func TestTheKitSaysTheDateInUTC(t *testing.T) {
+	id, err := crypto.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer id.Destroy()
+	// Half past midnight UTC on the 25th is still the evening of the 24th five hours
+	// behind: the kit says the day in UTC.
+	k, err := NewKit(id, newOwner(t).VerifyingKey(), madeAt.Add(-9*time.Hour).In(time.FixedZone("behind", -5*3600)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer k.Destroy()
+	page, _ := k.HTML()
+	if !strings.Contains(string(page), "Made on 25 December 2026") {
+		t.Fatalf("the kit says another day: %s", regexp.MustCompile(`Made on [^.]*`).FindString(string(page)))
+	}
+}
+
+func TestRemovingAKitThatCannotBeRemovedIsAnError(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "kit.html")
+	if err := os.MkdirAll(filepath.Join(dir, "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveKit(dir); err == nil {
+		t.Fatal("a folder with something in it was removed as a kit, or the failure was not said")
 	}
 }

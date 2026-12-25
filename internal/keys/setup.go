@@ -188,6 +188,32 @@ type Where struct {
 	Log *audit.Log
 }
 
+// CheckFree says whether nothing stands in the way of a setup: a folder that
+// holds owner keys already is [ErrKeysExist], and a vault that holds an owner, a
+// recovery or a break-glass key is [store.ErrAlreadySetUp]. It writes nothing, so
+// it can be asked before the owner is asked to do anything; [Setup.Keep] asks it
+// again, because the answer can change in between.
+func (w Where) CheckFree(ctx context.Context) error {
+	if w.Store == nil || w.Dir == nil {
+		return errors.New("there is no vault or no folder to keep the keys in")
+	}
+	if has, err := w.Dir.HasOwner(); err != nil {
+		return err
+	} else if has {
+		return ErrKeysExist
+	}
+	for _, kind := range []store.KeyKind{store.KeyOwner, store.KeyRecovery, store.KeyBreakGlass} {
+		have, err := w.Store.PublicKeys(ctx, kind)
+		if err != nil {
+			return err
+		}
+		if len(have) > 0 {
+			return store.ErrAlreadySetUp
+		}
+	}
+	return nil
+}
+
 // Keep keeps what the setup made: the owner's private keys in the folder, the
 // public keys and the two shares in the vault, and an entry in the audit log. It
 // does nothing until the kit was confirmed, and it makes nothing twice: a folder
@@ -206,22 +232,8 @@ func (s *Setup) Keep(ctx context.Context, w Where) (err error) {
 	if !s.confirmed {
 		return ErrNotConfirmed
 	}
-	if w.Store == nil || w.Dir == nil {
-		return errors.New("there is no vault or no folder to keep the keys in")
-	}
-	if has, err := w.Dir.HasOwner(); err != nil {
+	if err := w.CheckFree(ctx); err != nil {
 		return err
-	} else if has {
-		return ErrKeysExist
-	}
-	for _, kind := range []store.KeyKind{store.KeyOwner, store.KeyRecovery, store.KeyBreakGlass} {
-		have, err := w.Store.PublicKeys(ctx, kind)
-		if err != nil {
-			return err
-		}
-		if len(have) > 0 {
-			return store.ErrAlreadySetUp
-		}
 	}
 
 	if err := w.Dir.SaveOwner(s.owner, s.made); err != nil {
@@ -261,8 +273,15 @@ func (s *Setup) Keep(ctx context.Context, w Where) (err error) {
 		return err
 	}
 	kept = true
+	beforeVerify()
 	return s.verify(ctx, w)
 }
+
+// beforeVerify runs between the last write of a setup and the check made on what
+// it wrote. It is a variable only so that a test can damage what was kept at that
+// moment and see that the check is made, and that nothing is taken back once the
+// vault holds the setup.
+var beforeVerify = func() {}
 
 // verify reads back what Keep kept, from where it is kept.
 func (s *Setup) verify(ctx context.Context, w Where) error {
