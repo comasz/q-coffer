@@ -29,6 +29,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // runContext is run with a context that ends the command early.
 func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return runWith(ctx, args, os.Stdin, stdout, stderr)
+}
+
+// runWith is runContext with the input a command may ask the person for, which
+// is the terminal's for the program and a test's own for the tests.
+func runWith(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		usage(stderr)
 		return 2
@@ -37,6 +43,8 @@ func runContext(ctx context.Context, args []string, stdout, stderr io.Writer) in
 	case "version", "--version":
 		_, _ = fmt.Fprintf(stdout, "qcoffer %s\n", version)
 		return 0
+	case "init":
+		return runInit(ctx, args[1:], stdin, stdout, stderr)
 	case "serve":
 		return runServe(ctx, args[1:], stdout, stderr)
 	case "audit":
@@ -59,6 +67,7 @@ Usage:
 
 Commands:
   audit     Check the audit log of a vault (audit verify)
+  init      Set a new vault up: the owner's keys and the recovery kit
   serve     Start the vault's server
   version   Print the version
   help      Show this help
