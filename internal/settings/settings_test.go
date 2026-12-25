@@ -310,3 +310,45 @@ func TestRecoveryDefaultsAskForFourCharactersThreeTimes(t *testing.T) {
 		t.Fatalf("the defaults are not the documented ones: %+v", r)
 	}
 }
+
+func TestKeysSettingsRefusals(t *testing.T) {
+	cases := map[string]string{
+		"an unknown way":           "[keys]\nstorage = \"cloud\"\n",
+		"an empty way":             "[keys]\nstorage = \"\"\n",
+		"a way in capitals":        "[keys]\nstorage = \"Keychain\"\n",
+		"a way with a space":       "[keys]\nstorage = \"file \"\n",
+		"no time":                  "[keys]\nkeychain_timeout = \"0s\"\n",
+		"a negative time":          "[keys]\nkeychain_timeout = \"-1m\"\n",
+		"under a second":           "[keys]\nkeychain_timeout = \"999ms\"\n",
+		"over ten minutes":         "[keys]\nkeychain_timeout = \"10m1s\"\n",
+		"a time that is no time":   "[keys]\nkeychain_timeout = \"soon\"\n",
+		"an unknown key":           "[keys]\nstorages = \"file\"\n",
+		"a number for the storage": "[keys]\nstorage = 1\n",
+	}
+	for name, in := range cases {
+		if _, err := Parse([]byte(in)); err == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
+
+func TestKeysSettingsAcceptTheirEdges(t *testing.T) {
+	for name, in := range map[string]string{
+		"auto":         "[keys]\nstorage = \"auto\"\n",
+		"keychain":     "[keys]\nstorage = \"keychain\"\n",
+		"file":         "[keys]\nstorage = \"file\"\n",
+		"the shortest": "[keys]\nkeychain_timeout = \"1s\"\n",
+		"the longest":  "[keys]\nkeychain_timeout = \"10m\"\n",
+	} {
+		if _, err := Parse([]byte(in)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestKeysDefaultsUseTheKeychainWhereThereIsOne(t *testing.T) {
+	k := Default().Keys
+	if k.Storage != "auto" || k.KeychainTimeout.D() != time.Minute {
+		t.Fatalf("the defaults are not the documented ones: %+v", k)
+	}
+}

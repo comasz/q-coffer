@@ -101,6 +101,20 @@ failed_login_window = '10m0s'
 confirm_characters = 4
 confirm_attempts = 3
 
+[keys]
+# How the owner's private keys are kept on this computer. "auto" wraps them with
+# a key held in the operating system's keychain (the macOS Keychain, the Secret
+# Service on Linux, the Windows Credential Manager) and, only on a computer that
+# has no keychain at all, such as a server with no desktop, keeps them in files
+# that only you can read. A keychain that is there and says no (it is locked, or
+# access was denied) is an error and never a reason to fall back. "keychain"
+# refuses to keep them anywhere else; "file" never uses the keychain. Keys that
+# are wrapped already are opened with the keychain whatever this says.
+storage = 'auto'
+# How long one call to the keychain may take (1s to 10m): it may be waiting for
+# you to unlock it.
+keychain_timeout = '1m0s'
+
 [break_glass]
 # How long a revealed break-glass value stays on screen.
 show_for = '1m0s'
