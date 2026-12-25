@@ -530,29 +530,10 @@ func (d *Dir) loadPlain() (*Owner, error) {
 // holds the key that wrapped them. It is for taking back what a setup that did
 // not finish had just made, and for nothing else.
 func (d *Dir) RemoveOwner(ctx context.Context) error {
-	var first error
-	remember := func(err error) {
-		if first == nil {
-			first = err
-		}
-	}
-	// The name of the entry is in the file, so it is read before the file goes. A
-	// file that cannot be read has no entry that anyone can name.
-	var account string
-	if b, err := readPrivate(d.file(OwnerWrappedFile), maxWrappedFile(), 0); err == nil {
-		if id, _, err := parseWrapped(b); err == nil {
-			account = id.account()
-		}
-		clear(b)
-	}
-	for _, name := range []string{OwnerWrappedFile, OwnerIdentityFile, OwnerSigningFile} {
-		if err := os.Remove(d.file(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			remember(fmt.Errorf("%s could not be removed: %w", d.file(name), err))
-		}
-	}
-	if account != "" && d.keychain != nil {
-		if err := d.keychain.Delete(ctx, account); err != nil && !errors.Is(err, keychain.ErrNotFound) {
-			remember(fmt.Errorf("the entry %q in the keychain, which held the key that wrapped the owner's keys, could not be removed (it wraps nothing now, so remove it by hand): %w", account, err))
+	first := d.removeWrapped(ctx)
+	for _, name := range []string{OwnerIdentityFile, OwnerSigningFile} {
+		if err := os.Remove(d.file(name)); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
+			first = fmt.Errorf("%s could not be removed: %w", d.file(name), err)
 		}
 	}
 	return first
