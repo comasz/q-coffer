@@ -46,8 +46,9 @@ them, and a vault that has an owner, are refused before anything is written.
 `
 
 // runInit runs "qcoffer init". It returns 0 when the vault was set up, 1 when it
-// was not (nothing is then left behind) or when the check afterwards failed, and
-// 2 for a mistake in the command line.
+// was not (no kit, no owner keys and no rows are then left behind; an empty vault
+// file and the server's own folder, made as "qcoffer serve" makes them, may be) or
+// when the check afterwards failed, and 2 for a mistake in the command line.
 func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("qcoffer init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -215,7 +216,7 @@ func setupRefusal(err error, keysDir string) string {
 	case errors.Is(err, keys.ErrCheckFailed):
 		return err.Error()
 	default:
-		return fmt.Sprintf("the setup was not kept, and nothing was left behind: %v", err)
+		return fmt.Sprintf("the setup was not kept: %v", err)
 	}
 }
 

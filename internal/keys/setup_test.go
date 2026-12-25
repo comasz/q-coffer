@@ -985,3 +985,104 @@ func TestKeysThatReadBackDifferentAreNotKept(t *testing.T) {
 		t.Fatalf("%d audit entries were written for keys that were not kept", n)
 	}
 }
+
+// A vault that took the setup and then reported an error: the keys in their
+// folder are the only copy of the owner's and must not be taken back.
+func TestAVaultThatTookTheSetupButSaidItFailedKeepsItsKeys(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	old := initialize
+	t.Cleanup(func() { initialize = old })
+	initialize = func(ctx context.Context, st *store.Store, rec store.Setup) error {
+		if err := old(ctx, st, rec); err != nil {
+			return err
+		}
+		return errors.New("the connection broke after the commit")
+	}
+	s := confirmedSetup(t)
+	if err := s.Keep(ctx, f.where()); err != nil {
+		t.Fatalf("a setup that the vault holds was reported as failed: %v", err)
+	}
+	if has, _ := f.dir.HasOwner(); !has {
+		t.Fatal("the owner's keys were taken back although the vault holds the setup")
+	}
+	if owners, _ := f.st.PublicKeys(ctx, store.KeyOwner); len(owners) != 1 {
+		t.Fatal("the vault does not hold the owner")
+	}
+	if n := len(f.entries()); n != 1 {
+		t.Fatalf("%d audit entries: a setup that was kept must not be logged as failed", n)
+	}
+}
+
+func TestKeysAreLeftAloneWhenTheVaultCannotBeAskedWhetherItTookTheSetup(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	old := initialize
+	t.Cleanup(func() { initialize = old })
+	initialize = func(ctx context.Context, st *store.Store, rec store.Setup) error {
+		if err := old(ctx, st, rec); err != nil {
+			return err
+		}
+		_ = st.Close() // nothing can be asked of it now
+		return errors.New("the connection broke after the commit")
+	}
+	s := confirmedSetup(t)
+	err := s.Keep(ctx, f.where())
+	if err == nil || !strings.Contains(err.Error(), "could not be asked whether it holds the setup") {
+		t.Fatalf("Keep gave %v", err)
+	}
+	if has, _ := f.dir.HasOwner(); !has {
+		t.Fatal("the owner's keys were taken back although nobody knew whether the vault holds the setup")
+	}
+}
+
+func TestAVaultThatRefusedTheSetupLosesItsKeysAndLogsTheFailure(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	old := initialize
+	t.Cleanup(func() { initialize = old })
+	initialize = func(context.Context, *store.Store, store.Setup) error {
+		return errors.New("the vault would not take it")
+	}
+	s := confirmedSetup(t)
+	if err := s.Keep(ctx, f.where()); err == nil {
+		t.Fatal("a setup the vault refused was kept")
+	}
+	f.requireNothingKept("a vault that refused the setup")
+	entries := f.entries()
+	if len(entries) != 2 || entries[1].Entry.Result != uint8(audit.Failed) {
+		t.Fatalf("the log does not say the setup failed: %d entries", len(entries))
+	}
+}
+
+func TestACancelledSetupStillWritesThatItFailed(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	old := initialize
+	t.Cleanup(func() { initialize = old })
+	initialize = func(ctx context.Context, st *store.Store, rec store.Setup) error {
+		cancel() // somebody presses Ctrl-C while the vault is being written
+		return old(ctx, st, rec)
+	}
+	s := confirmedSetup(t)
+	if err := s.Keep(ctx, f.where()); err == nil {
+		t.Fatal("a cancelled setup went through")
+	}
+	f.requireNothingKept("a setup cancelled while it was written")
+	entries := f.entries()
+	if len(entries) != 2 || entries[1].Entry.Result != uint8(audit.Failed) {
+		t.Fatalf("the entry that says the setup failed was not written after the cancel: %d entries", len(entries))
+	}
+}
+
+func TestACancelAfterTheSetupWasKeptIsNotAFailedCheck(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	old := beforeVerify
+	t.Cleanup(func() { beforeVerify = old })
+	beforeVerify = cancel // Ctrl-C between the last write and the check
+	s := confirmedSetup(t)
+	if err := s.Keep(ctx, f.where()); err != nil {
+		t.Fatalf("a good setup was reported as failed because of a Ctrl-C: %v", err)
+	}
+}

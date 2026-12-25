@@ -19,9 +19,11 @@ import (
 // the settings can make a share that was sealed unreadable.
 var ShareLimits = crypto.Limits{MaxPlaintext: 1046, MaxRecipients: 1}
 
-// logEntryTimeout is the longest setup waits to write the entry that says it
-// failed, once its own work has been cancelled.
-const logEntryTimeout = 10 * time.Second
+// finishTimeout is the longest setup waits, after its own work was cancelled, for
+// the things that must be finished or looked at whatever happens: the entry that
+// says a setup failed, the look at whether the vault holds a setup it reported an
+// error for, and the check of what was kept.
+const finishTimeout = 10 * time.Second
 
 // Errors a setup reports. Like the crypto errors they are written for the owner
 // and hold none of the keys.
@@ -263,18 +265,51 @@ func (s *Setup) Keep(ctx context.Context, w Where) (err error) {
 			return fmt.Errorf("the audit log could not be written, so nothing was kept: %w", err)
 		}
 	}
-	if err := w.Store.Initialize(ctx, s.record, ShareLimits); err != nil {
-		if w.Log != nil {
-			late, cancel := context.WithTimeout(context.WithoutCancel(ctx), logEntryTimeout)
-			event.Result = audit.Failed
-			_, _ = w.Log.Append(late, event)
-			cancel()
+	if err := initialize(ctx, w.Store, s.record); err != nil {
+		// A vault can report an error for a setup that it took (a connection that
+		// broke after the commit). The keys in their folder are the only copy of the
+		// owner's, so they are never taken back before the vault has been asked
+		// whether it holds the setup, and never when it cannot be asked.
+		late, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+		defer cancel()
+		held, lookErr := w.holds(late, s.record.OwnerID)
+		switch {
+		case lookErr != nil:
+			kept = true
+			return fmt.Errorf("the vault reported an error (%w) and could not be asked whether it holds the setup, so the owner's keys were left in their folder: check the vault before setting up again", err)
+		case !held:
+			if w.Log != nil {
+				event.Result = audit.Failed
+				_, _ = w.Log.Append(late, event)
+			}
+			return err
 		}
-		return err
+		// The vault holds the setup: carry on and check it.
 	}
 	kept = true
 	beforeVerify()
-	return s.verify(ctx, w)
+	// A Ctrl-C that comes now must not make a good setup look bad.
+	late, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+	defer cancel()
+	return s.verify(late, w)
+}
+
+// initialize is how a setup is handed to the vault. It is a variable only so that
+// a test can make the vault report an error for a setup it took.
+var initialize = func(ctx context.Context, st *store.Store, rec store.Setup) error {
+	return st.Initialize(ctx, rec, ShareLimits)
+}
+
+// holds reports whether the vault has this owner key entry.
+func (w Where) holds(ctx context.Context, owner store.ID) (bool, error) {
+	k, err := w.Store.PublicKey(ctx, owner)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return k.Kind == store.KeyOwner, nil
 }
 
 // beforeVerify runs between the last write of a setup and the check made on what
