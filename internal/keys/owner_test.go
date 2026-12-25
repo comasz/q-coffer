@@ -2,6 +2,7 @@ package keys
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -28,6 +29,17 @@ func newDir(t *testing.T) *Dir {
 	}
 	return d
 }
+
+// saveOwner, loadOwner and removeOwner are the calls of a folder with the context
+// every test has, so that tests that do not care about the context read as before.
+func saveOwner(d *Dir, o *Owner, created time.Time) error {
+	_, err := d.SaveOwner(context.Background(), o, created)
+	return err
+}
+
+func loadOwner(d *Dir) (*Owner, error) { return d.LoadOwner(context.Background()) }
+
+func removeOwner(d *Dir) error { return d.RemoveOwner(context.Background()) }
 
 func newOwner(t *testing.T) *Owner {
 	t.Helper()
@@ -61,13 +73,13 @@ func TestTheOwnersKeysRoundTripThroughTheirFolder(t *testing.T) {
 	if has, err := d.HasOwner(); err != nil || has {
 		t.Fatalf("a new folder has owner keys: %v %v", has, err)
 	}
-	if err := d.SaveOwner(o, madeAt); err != nil {
+	if err := saveOwner(d, o, madeAt); err != nil {
 		t.Fatal(err)
 	}
 	if has, err := d.HasOwner(); err != nil || !has {
 		t.Fatalf("a folder with owner keys says it has none: %v %v", has, err)
 	}
-	got, err := d.LoadOwner()
+	got, err := loadOwner(d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +108,7 @@ func TestTheOwnersKeysRoundTripThroughTheirFolder(t *testing.T) {
 func TestTheFilesAreSizedAndMadePrivate(t *testing.T) {
 	noMode(t)
 	d := newDir(t)
-	if err := d.SaveOwner(newOwner(t), madeAt); err != nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(d.Path())
@@ -122,7 +134,7 @@ func TestTheFilesAreSizedAndMadePrivate(t *testing.T) {
 func TestTheIdentityFileIsAnAgeIdentityFile(t *testing.T) {
 	d := newDir(t)
 	o := newOwner(t)
-	if err := d.SaveOwner(o, madeAt); err != nil {
+	if err := saveOwner(d, o, madeAt); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(readFile(t, filepath.Join(d.Path(), OwnerIdentityFile)))), "\n")
@@ -142,7 +154,7 @@ func TestInteropAgeToolOpensWhatIsSealedToTheOwner(t *testing.T) {
 	}
 	d := newDir(t)
 	o := newOwner(t)
-	if err := d.SaveOwner(o, madeAt); err != nil {
+	if err := saveOwner(d, o, madeAt); err != nil {
 		t.Fatal(err)
 	}
 	sealed, err := crypto.Seal([]byte("test-value-not-a-real-secret"), []crypto.Recipient{o.Recipient()}, ShareLimits)
@@ -177,19 +189,19 @@ func TestInteropAgeToolOpensWhatIsSealedToTheOwner(t *testing.T) {
 func TestSavingNeverReplacesKeys(t *testing.T) {
 	d := newDir(t)
 	first := newOwner(t)
-	if err := d.SaveOwner(first, madeAt); err != nil {
+	if err := saveOwner(d, first, madeAt); err != nil {
 		t.Fatal(err)
 	}
 	idBefore := readFile(t, filepath.Join(d.Path(), OwnerIdentityFile))
 	sigBefore := readFile(t, filepath.Join(d.Path(), OwnerSigningFile))
-	if err := d.SaveOwner(newOwner(t), madeAt); !errors.Is(err, ErrKeysExist) {
+	if err := saveOwner(d, newOwner(t), madeAt); !errors.Is(err, ErrKeysExist) {
 		t.Fatalf("saving over keys gave %v", err)
 	}
 	if !bytes.Equal(idBefore, readFile(t, filepath.Join(d.Path(), OwnerIdentityFile))) ||
 		!bytes.Equal(sigBefore, readFile(t, filepath.Join(d.Path(), OwnerSigningFile))) {
 		t.Fatal("a refused save changed a key file")
 	}
-	got, err := d.LoadOwner()
+	got, err := loadOwner(d)
 	if err != nil || !sameKeys(got, first) {
 		t.Fatalf("the first owner's keys are not what is loaded: %v", err)
 	}
@@ -205,7 +217,7 @@ func TestHalfAPairBlocksASaveAndGetsNothingAdded(t *testing.T) {
 		if has, err := d.HasOwner(); err != nil || !has {
 			t.Errorf("%s alone: HasOwner is %v %v", name, has, err)
 		}
-		if err := d.SaveOwner(newOwner(t), madeAt); !errors.Is(err, ErrKeysExist) {
+		if err := saveOwner(d, newOwner(t), madeAt); !errors.Is(err, ErrKeysExist) {
 			t.Errorf("%s alone: save gave %v", name, err)
 		}
 		entries, _ := os.ReadDir(d.Path())
@@ -231,7 +243,7 @@ func TestALinkInThePlaceOfAKeyBlocksASaveAndIsNotWrittenThrough(t *testing.T) {
 		if has, err := d.HasOwner(); err != nil || !has {
 			t.Errorf("%s: a link in its place is not counted as a key: %v %v", name, has, err)
 		}
-		if err := d.SaveOwner(newOwner(t), madeAt); !errors.Is(err, ErrKeysExist) {
+		if err := saveOwner(d, newOwner(t), madeAt); !errors.Is(err, ErrKeysExist) {
 			t.Errorf("%s: save gave %v", name, err)
 		}
 		if _, err := os.Lstat(target); err == nil {
@@ -252,7 +264,7 @@ func TestASecondFileThatFailsTakesTheFirstBack(t *testing.T) {
 		}
 		return old(from, to)
 	}
-	err := d.SaveOwner(newOwner(t), madeAt)
+	err := saveOwner(d, newOwner(t), madeAt)
 	if err == nil || strings.Contains(err.Error(), "AGE-SECRET-KEY") {
 		t.Fatalf("a save with a failing second file gave %v", err)
 	}
@@ -265,7 +277,7 @@ func TestASecondFileThatFailsTakesTheFirstBack(t *testing.T) {
 	}
 	// And the folder is usable afterwards.
 	linkNew = old
-	if err := d.SaveOwner(newOwner(t), madeAt); err != nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err != nil {
 		t.Fatalf("a save after a failed one: %v", err)
 	}
 }
@@ -275,7 +287,7 @@ func TestAFirstFileThatFailsLeavesNothing(t *testing.T) {
 	old := linkNew
 	t.Cleanup(func() { linkNew = old })
 	linkNew = func(string, string) error { return errors.New("no room left") }
-	if err := d.SaveOwner(newOwner(t), madeAt); err == nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err == nil {
 		t.Fatal("a save went through although no file could be put in place")
 	}
 	if entries, _ := os.ReadDir(d.Path()); len(entries) != 0 {
@@ -327,7 +339,7 @@ func TestLoadingRefusesWhatIsNotExactlyWhatWasSaved(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		got, err := d.LoadOwner()
+		got, err := loadOwner(d)
 		if err == nil {
 			got.Destroy()
 			t.Errorf("%s: the keys were loaded", name)
@@ -348,7 +360,7 @@ func TestLoadingRefusesWhatIsNotExactlyWhatWasSaved(t *testing.T) {
 func TestLoadingRefusesALinkAndAFolderInPlaceOfAKey(t *testing.T) {
 	good := newOwner(t)
 	d := newDir(t)
-	if err := d.SaveOwner(good, madeAt); err != nil {
+	if err := saveOwner(d, good, madeAt); err != nil {
 		t.Fatal(err)
 	}
 	id := filepath.Join(d.Path(), OwnerIdentityFile)
@@ -360,7 +372,7 @@ func TestLoadingRefusesALinkAndAFolderInPlaceOfAKey(t *testing.T) {
 		if err := os.Symlink(real, id); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := d.LoadOwner(); err == nil {
+		if got, err := loadOwner(d); err == nil {
 			got.Destroy()
 			t.Error("a link in place of the identity file was followed")
 		}
@@ -371,7 +383,7 @@ func TestLoadingRefusesALinkAndAFolderInPlaceOfAKey(t *testing.T) {
 	if err := os.Mkdir(id, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := d.LoadOwner(); err == nil {
+	if got, err := loadOwner(d); err == nil {
 		got.Destroy()
 		t.Error("a folder in place of the identity file was read")
 	}
@@ -380,7 +392,7 @@ func TestLoadingRefusesALinkAndAFolderInPlaceOfAKey(t *testing.T) {
 func TestLoadingTightensAFileOtherUsersCanRead(t *testing.T) {
 	noMode(t)
 	d := newDir(t)
-	if err := d.SaveOwner(newOwner(t), madeAt); err != nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{OwnerIdentityFile, OwnerSigningFile} {
@@ -388,7 +400,7 @@ func TestLoadingTightensAFileOtherUsersCanRead(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := d.LoadOwner()
+	got, err := loadOwner(d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +449,7 @@ func TestANewFolderIsMadePrivateWhateverTheUmaskSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := d.SaveOwner(newOwner(t), madeAt); err != nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenDir(dir); err != nil {
@@ -447,19 +459,19 @@ func TestANewFolderIsMadePrivateWhateverTheUmaskSays(t *testing.T) {
 
 func TestRemovingTheKeysTakesBothAndForgivesMissingOnes(t *testing.T) {
 	d := newDir(t)
-	if err := d.RemoveOwner(); err != nil {
+	if err := removeOwner(d); err != nil {
 		t.Fatalf("removing from an empty folder: %v", err)
 	}
-	if err := d.SaveOwner(newOwner(t), madeAt); err != nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.RemoveOwner(); err != nil {
+	if err := removeOwner(d); err != nil {
 		t.Fatal(err)
 	}
 	if has, _ := d.HasOwner(); has {
 		t.Fatal("the keys are still there")
 	}
-	if err := d.SaveOwner(newOwner(t), madeAt); err != nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err != nil {
 		t.Fatalf("saving after a removal: %v", err)
 	}
 	// A key that is a folder cannot be removed, and the error says so.
@@ -467,7 +479,7 @@ func TestRemovingTheKeysTakesBothAndForgivesMissingOnes(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(d2.Path(), OwnerIdentityFile, "x"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := d2.RemoveOwner(); err == nil {
+	if err := removeOwner(d2); err == nil {
 		t.Fatal("a folder was removed as a key")
 	}
 }
@@ -475,14 +487,14 @@ func TestRemovingTheKeysTakesBothAndForgivesMissingOnes(t *testing.T) {
 func TestSavingNothingIsAnError(t *testing.T) {
 	d := newDir(t)
 	for name, o := range map[string]*Owner{"nil": nil, "no identity": {Signing: newOwner(t).Signing}, "no signing key": {Identity: newOwner(t).Identity}} {
-		if err := d.SaveOwner(o, madeAt); err == nil {
+		if err := saveOwner(d, o, madeAt); err == nil {
 			t.Errorf("%s: saved", name)
 		}
 	}
 	// Destroyed keys cannot be saved either.
 	gone := newOwner(t)
 	gone.Destroy()
-	if err := d.SaveOwner(gone, madeAt); err == nil {
+	if err := saveOwner(d, gone, madeAt); err == nil {
 		t.Error("destroyed keys were saved")
 	}
 	if entries, _ := os.ReadDir(d.Path()); len(entries) != 0 {
@@ -511,7 +523,7 @@ func TestKeysThatRaceForAFolderHaveOneWinner(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			errs[i] = dirs[i].SaveOwner(owners[i], madeAt)
+			errs[i] = saveOwner(dirs[i], owners[i], madeAt)
 		}()
 	}
 	close(start)
@@ -530,7 +542,7 @@ func TestKeysThatRaceForAFolderHaveOneWinner(t *testing.T) {
 	if winner == -1 {
 		t.Fatal("no save won")
 	}
-	got, err := dirs[0].LoadOwner()
+	got, err := loadOwner(dirs[0])
 	if err != nil {
 		t.Fatalf("the folder does not hold a whole pair after the race: %v", err)
 	}
@@ -584,7 +596,7 @@ func TestTheCreatedTimeIsWrittenInUTC(t *testing.T) {
 	d := newDir(t)
 	// Half past midnight in a zone 14 hours ahead is the afternoon before in UTC.
 	ahead := time.FixedZone("ahead", 14*3600)
-	if err := d.SaveOwner(newOwner(t), time.Date(2026, 12, 26, 0, 30, 15, 999, ahead)); err != nil {
+	if err := saveOwner(d, newOwner(t), time.Date(2026, 12, 26, 0, 30, 15, 999, ahead)); err != nil {
 		t.Fatal(err)
 	}
 	first := strings.SplitN(string(readFile(t, filepath.Join(d.Path(), OwnerIdentityFile))), "\n", 2)[0]
@@ -606,7 +618,7 @@ func TestAFolderThatCannotBeLookedInIsAnErrorAndNotNoKeys(t *testing.T) {
 	if has, err := d.HasOwner(); err == nil {
 		t.Fatalf("a folder that cannot be looked in said it holds no keys: %v", has)
 	}
-	if err := d.SaveOwner(newOwner(t), madeAt); err == nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err == nil {
 		t.Fatal("keys were saved in a folder that cannot be looked in")
 	}
 }
@@ -622,7 +634,7 @@ func TestTheFolderIsFlushedAfterEachKeyIsLinkedIn(t *testing.T) {
 		calls = append(calls, fmt.Sprintf("%s:%v/%v", dir, id, sig))
 		return nil
 	}
-	if err := d.SaveOwner(newOwner(t), madeAt); err != nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 2 || calls[0] != d.Path()+":true/false" || calls[1] != d.Path()+":true/true" {
@@ -642,7 +654,7 @@ func TestAKeyThatCannotBeMadeDurableIsNotLeftBehind(t *testing.T) {
 			}
 			return nil
 		}
-		err := d.SaveOwner(newOwner(t), madeAt)
+		err := saveOwner(d, newOwner(t), madeAt)
 		syncFolder = old
 		if err == nil || !strings.Contains(err.Error(), "could not be made durable") {
 			t.Errorf("flush %d failing: %v", n, err)

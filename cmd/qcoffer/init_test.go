@@ -176,7 +176,7 @@ func TestInitSetsAVaultUpAndNeverPrintsAKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := dir.LoadOwner()
+	owner, err := loadOwner(dir)
 	if err != nil {
 		t.Fatalf("the owner's keys cannot be loaded: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestAVaultThatWasSetUpServesItsOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner, err := dir.LoadOwner()
+	owner, err := loadOwner(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -758,3 +758,6 @@ func TestInitRefusesAKitInAFolderThatCannotBeLookedIn(t *testing.T) {
 		t.Fatal("a vault was made for a setup that was refused")
 	}
 }
+
+// loadOwner reads the owner's keys from a folder, with the context every test has.
+func loadOwner(d *keys.Dir) (*keys.Owner, error) { return d.LoadOwner(context.Background()) }
