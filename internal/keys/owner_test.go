@@ -132,7 +132,7 @@ func TestTheIdentityFileIsAnAgeIdentityFile(t *testing.T) {
 	}
 }
 
-func TestTheStandardAgeToolOpensWhatIsSealedToTheOwner(t *testing.T) {
+func TestInteropAgeToolOpensWhatIsSealedToTheOwner(t *testing.T) {
 	agePath, err := exec.LookPath("age")
 	if err != nil {
 		if os.Getenv("QCOFFER_TEST_REQUIRE_AGE") != "" {
