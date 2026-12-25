@@ -172,6 +172,9 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	if *dataDir != filepath.Join(filepath.Dir(*vault), "server") {
 		_, _ = fmt.Fprintf(stdout, " --data-dir %s", *dataDir)
 	}
+	if *configFile != "" {
+		_, _ = fmt.Fprintf(stdout, " --config %s", *configFile)
+	}
 	_, _ = fmt.Fprintln(stdout)
 	return 0
 }

@@ -85,11 +85,26 @@ func typed(t *testing.T, kit string, a answers) io.Reader {
 // setUp runs "qcoffer init" with a person who types what a gives.
 func setUp(t *testing.T, f initFiles, a answers, extra ...string) (code int, stdout, stderr string) {
 	t.Helper()
+	return setUpWith(t, f.kit, f.args(extra...), typed(t, f.kit, a))
+}
+
+// setUpWith runs "qcoffer init" with these arguments and this terminal.
+func setUpWith(t *testing.T, kit string, args []string, in io.Reader) (code int, stdout, stderr string) {
+	t.Helper()
 	var out, errOut bytes.Buffer
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	code = runWith(ctx, f.args(extra...), typed(t, f.kit, a), &out, &errOut)
+	code = runWith(ctx, args, in, &out, &errOut)
 	return code, out.String(), errOut.String()
+}
+
+// notAskedToPrint fails if a refused setup got as far as telling the owner about
+// a kit: nobody should be asked to print one for a setup that cannot be kept.
+func notAskedToPrint(t *testing.T, what, out string) {
+	t.Helper()
+	if strings.Contains(out, "recovery kit is in") || strings.Contains(out, "the last 4 characters") {
+		t.Errorf("%s: the owner was asked about a kit for a setup that could not be kept:\n%s", what, out)
+	}
 }
 
 func openVault(t *testing.T, f initFiles) *store.Store {
@@ -457,24 +472,27 @@ func TestInitDoesNotSetUpAVaultTwice(t *testing.T) {
 	// Same vault, same folder.
 	second := f
 	second.kit = filepath.Join(f.dir, "second-kit.html")
-	code, _, errOut := setUp(t, second, last(4))
+	code, out, errOut := setUp(t, second, last(4))
 	if code != 1 || !strings.Contains(errOut, "already holds owner keys") {
 		t.Fatalf("the same folder: exit %d: %q", code, errOut)
 	}
+	notAskedToPrint(t, "the same folder", out)
 	// Same vault, another folder.
 	third := second
 	third.keys = filepath.Join(f.dir, "other-owner")
-	code, _, errOut = setUp(t, third, last(4))
+	code, out, errOut = setUp(t, third, last(4))
 	if code != 1 || !strings.Contains(errOut, "this vault was set up already") {
 		t.Fatalf("the same vault: exit %d: %q", code, errOut)
 	}
+	notAskedToPrint(t, "the same vault", out)
 	// Another vault, the same folder.
 	fourth := second
 	fourth.vault = filepath.Join(f.dir, "other.db")
-	code, _, errOut = setUp(t, fourth, last(4))
+	code, out, errOut = setUp(t, fourth, last(4))
 	if code != 1 || !strings.Contains(errOut, "already holds owner keys") {
 		t.Fatalf("another vault, the same keys: exit %d: %q", code, errOut)
 	}
+	notAskedToPrint(t, "another vault, the same keys", out)
 	for _, p := range []string{second.kit, third.kit, fourth.kit} {
 		if exists(p) {
 			t.Errorf("a refused setup wrote the kit %s", p)
@@ -508,10 +526,11 @@ func TestInitDoesNotGoOnWhenTheLogCannotBeAddedTo(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = st.Close()
-	code, _, errOut := setUp(t, f, last(4))
+	code, out, errOut := setUp(t, f, last(4))
 	if code != 1 || !strings.Contains(errOut, "audit log in this vault cannot be added to") {
 		t.Fatalf("exit %d: %q", code, errOut)
 	}
+	notAskedToPrint(t, "a log that cannot be added to", out)
 	// The kit was never written: the owner was not asked to print one.
 	requireNothingSetUp(t, f, "a log that cannot be added to")
 }
@@ -577,5 +596,69 @@ func TestInitIsInTheHelpText(t *testing.T) {
 	var out bytes.Buffer
 	if code := run([]string{"help"}, &out, io.Discard); code != 0 || !strings.Contains(out.String(), "init") {
 		t.Fatalf("the help does not list init: %q", out.String())
+	}
+}
+
+func TestInitReadsAnAnswerTypedWithWindowsLineEnds(t *testing.T) {
+	f := newInitFiles(t, "")
+	code, out, errOut := setUp(t, f, func(key string) string { return key[len(key)-4:] + "\r\n" })
+	if code != 0 {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+}
+
+func TestInitReadsAnAnswerThatEndsWithTheInput(t *testing.T) {
+	f := newInitFiles(t, "")
+	// No newline at the end: the terminal closed right after the last character.
+	code, out, errOut := setUp(t, f, func(key string) string { return key[len(key)-4:] })
+	if code != 0 {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+}
+
+// endless is a terminal that never stops sending and never sends a line end.
+type endless struct{}
+
+func (endless) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	return len(p), nil
+}
+
+func TestInitDoesNotReadEndlessInput(t *testing.T) {
+	f := newInitFiles(t, "")
+	done := make(chan int, 1)
+	var errOut syncBuffer
+	go func() { done <- runWith(context.Background(), f.args(), endless{}, io.Discard, &errOut) }()
+	select {
+	case code := <-done:
+		if code != 1 {
+			t.Fatalf("exit %d: %q", code, errOut.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("setup went on reading input that never ends")
+	}
+	requireNothingSetUp(t, f, "endless input")
+}
+
+func TestInitPutsTheKeysAndTheServerNextToTheVaultByDefault(t *testing.T) {
+	f := newInitFiles(t, "")
+	args := []string{"init", "--vault", f.vault, "--kit", f.kit, "--config", f.config}
+	code, out, errOut := setUpWith(t, f.kit, args, typed(t, f.kit, last(4)))
+	if code != 0 {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+	if !exists(filepath.Join(f.dir, "owner", keys.OwnerIdentityFile)) || !exists(filepath.Join(f.dir, "server", server.SigningKeyFile)) {
+		t.Fatal("the keys and the server's folder are not next to the vault")
+	}
+	if !strings.Contains(out, "qcoffer serve --vault "+f.vault+" --config "+f.config+"\n") || strings.Contains(out, "--data-dir") {
+		t.Fatalf("the hint for starting the server is not the short one for the default folders:\n%s", out)
+	}
+	// With a folder of its own for the server the hint says so.
+	g := newInitFiles(t, "")
+	g.data = filepath.Join(g.dir, "elsewhere")
+	if code, out, errOut := setUp(t, g, last(4)); code != 0 || !strings.Contains(out, "qcoffer serve --vault "+g.vault+" --data-dir "+g.data+" --config "+g.config) {
+		t.Fatalf("exit %d: the hint does not name the server's folder:\n%s\n%s", code, out, errOut)
 	}
 }
