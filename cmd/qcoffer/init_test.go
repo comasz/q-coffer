@@ -219,11 +219,16 @@ func TestInitSetsAVaultUpAndNeverPrintsAKey(t *testing.T) {
 	if fromKit.Recipient() != recoveries[0].Recipient {
 		t.Error("the key on the kit is not the recovery key on record")
 	}
-	// The fingerprints printed are the ones on the kit and match the keys.
-	for _, fp := range []string{keys.ShortFingerprint(recoveries[0].Recipient.Fingerprint()), keys.ShortFingerprint(owners[0].Signing.Fingerprint())} {
+	// The fingerprints printed are the ones on the kit and match the keys, each
+	// under its own label.
+	recoveryFP, ownerFP := keys.ShortFingerprint(recoveries[0].Recipient.Fingerprint()), keys.ShortFingerprint(owners[0].Signing.Fingerprint())
+	for _, fp := range []string{recoveryFP, ownerFP} {
 		if !strings.Contains(out, fp) || !strings.Contains(kit, fp) {
 			t.Errorf("the fingerprint %q is not both on the screen and on the kit", fp)
 		}
+	}
+	if !strings.Contains(out, "owner key "+ownerFP+", recovery key "+recoveryFP) {
+		t.Errorf("the fingerprints are not under their own labels:\n%s", out)
 	}
 	glass, err := st.PublicKeys(ctx, store.KeyBreakGlass)
 	if err != nil || len(glass) != 1 {
@@ -473,7 +478,7 @@ func TestInitDoesNotSetUpAVaultTwice(t *testing.T) {
 	second := f
 	second.kit = filepath.Join(f.dir, "second-kit.html")
 	code, out, errOut := setUp(t, second, last(4))
-	if code != 1 || !strings.Contains(errOut, "already holds owner keys") {
+	if code != 1 || !strings.Contains(errOut, "already holds owner keys") || !strings.Contains(errOut, "give another --keys-dir") {
 		t.Fatalf("the same folder: exit %d: %q", code, errOut)
 	}
 	notAskedToPrint(t, "the same folder", out)
@@ -481,7 +486,7 @@ func TestInitDoesNotSetUpAVaultTwice(t *testing.T) {
 	third := second
 	third.keys = filepath.Join(f.dir, "other-owner")
 	code, out, errOut = setUp(t, third, last(4))
-	if code != 1 || !strings.Contains(errOut, "this vault was set up already") {
+	if code != 1 || !strings.Contains(errOut, "this vault was set up already") || !strings.Contains(errOut, "cannot be made again") {
 		t.Fatalf("the same vault: exit %d: %q", code, errOut)
 	}
 	notAskedToPrint(t, "the same vault", out)
@@ -489,7 +494,7 @@ func TestInitDoesNotSetUpAVaultTwice(t *testing.T) {
 	fourth := second
 	fourth.vault = filepath.Join(f.dir, "other.db")
 	code, out, errOut = setUp(t, fourth, last(4))
-	if code != 1 || !strings.Contains(errOut, "already holds owner keys") {
+	if code != 1 || !strings.Contains(errOut, "already holds owner keys") || !strings.Contains(errOut, "give another --keys-dir") {
 		t.Fatalf("another vault, the same keys: exit %d: %q", code, errOut)
 	}
 	notAskedToPrint(t, "another vault, the same keys", out)
@@ -728,5 +733,28 @@ func TestResolveFollowsLinksInWhatIsThereAndKeepsWhatIsNot(t *testing.T) {
 		if got := resolve(in); got != want {
 			t.Errorf("resolve(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestInitRefusesAKitInAFolderThatCannotBeLookedIn(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("this system has no folder modes to take away, or the superuser can look anywhere")
+	}
+	f := newInitFiles(t, "")
+	closed := filepath.Join(f.dir, "closed")
+	if err := os.Mkdir(closed, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(closed, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) }) //nolint:gosec // a folder needs its search bit back so that the test can clean up
+	f.kit = filepath.Join(closed, "kit.html")
+	code, _, errOut := setUp(t, f, last(4))
+	if code != 1 || !strings.Contains(errOut, "could not be looked at") {
+		t.Fatalf("exit %d: %q", code, errOut)
+	}
+	if exists(f.vault) {
+		t.Fatal("a vault was made for a setup that was refused")
 	}
 }
