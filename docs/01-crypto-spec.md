@@ -27,8 +27,8 @@ An identity is a key pair. Private keys never leave the device they were made on
 
 | Identity | Made on | Keys | Private key kept in |
 | --- | --- | --- | --- |
-| **Owner** | First owner device, during setup | age hybrid identity (decrypt) and ML-DSA-65 (sign grants and secret versions) | Wrapped by a device key: the OS keychain on desktops, or a key derived from a passkey (WebAuthn PRF) in the browser |
-| **Recovery** | During setup | age hybrid identity | Only on the printed recovery kit (text and QR code). The vault keeps only the public recipient. |
+| **Owner** | First owner device, during setup | age hybrid identity (decrypt) and ML-DSA-65 (sign grants and secret versions) | Wrapped by a device key: the OS keychain on desktops, or a key derived from a passkey (WebAuthn PRF) in the browser. Today, two files with mode 0600 in a folder with mode 0700, and no wrapping: the keychain is not built yet. |
+| **Recovery** | During setup | age hybrid identity | Only on the printed recovery kit (text and QR code, see [the app spec](04-app-spec.md#the-recovery-kit)). The vault keeps only the public recipient. |
 | **Agent** | The agent's machine, at pairing | age hybrid identity and ML-DSA-65 | The OS keychain, or a file readable only by the user (mode 0600) where no keychain exists |
 | **Break glass** | During setup | age hybrid identity, split into shares | Never whole. See below. |
 | **Server** | First start | ML-DSA-65 (signs audit entries) and the TLS key | The server's data directory |
@@ -251,6 +251,8 @@ The break-glass identity's secret key is split as soon as it is created, and the
 
 - **2-of-2 (default):** share **D** is encrypted to the owner identity and stored on the vault. Share **S** is held by the vault server and released only after a fresh passkey approval. Neither share alone reveals anything.
 - **2-of-3 (with a second approver):** a threshold of 2 with three shares, for the owner (D), the server (S, released after the owner's passkey approval) and the second approver (encrypted to their identity, released after their own passkey approval). Two approvals are needed.
+
+**At setup** (`qcoffer init`, see [the app spec](04-app-spec.md#qcoffer-init)) the device makes the break-glass identity, splits its 77-byte text with `Split` into two shares (a threshold of 2 with 2 shares) and wipes the whole key and the text. Before anything is kept it checks that `Combine` of the two shares gives back exactly the key that was split, and that the owner's share, sealed and then opened with the owner's identity, is the share that went in. Share D is sealed to the owner's recipient only, under limits that are facts of the share format and not settings (one recipient, at most 1046 bytes: a secret of 1024 bytes and 22 of header), so that a change to the settings can never make a sealed share unreadable. D and S are kept in the vault's `breakglass_shares` table, one row for each holder of each key, S as `Share.Export` writes it. After the vault holds them, they are read back and put together again with the owner's saved key: the result must be an identity whose public half is the one on record.
 
 When an approval succeeds, the server encrypts share S to a fresh one-time age identity made by the requesting device for this request. The device combines the shares and **checks the result before it uses it**: the text must be one identity, whose public key is the one on record for the item. Then it decrypts the item, shows it, and wipes the combined key. A server that sent a wrong share, or a share of an old split, is found out by that check and can do no more than refuse to help. The recovery identity can always open break-glass items directly. That is what the recovery kit is for, and why it must be stored offline.
 
