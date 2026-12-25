@@ -54,6 +54,19 @@ linters:
           deny:
             - pkg: github.com/go-webauthn
               desc: the WebAuthn library is used by internal/passkey only
+        # The keychain library talks to the operating system's keychain, which is
+        # storage and not cryptography, but where a key is kept is a decision: only
+        # internal/keychain names it, behind an interface that tests replace.
+        keychain-only-in-keychain:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/internal/keychain/**"
+          deny:
+            - pkg: github.com/zalando/go-keyring
+              desc: the keychain library is used by internal/keychain only
+            - pkg: github.com/godbus/dbus
+              desc: D-Bus is used by internal/keychain only
         banned-algorithms:
           list-mode: lax
           files:
