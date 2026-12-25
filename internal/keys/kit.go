@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
@@ -17,7 +18,7 @@ import (
 
 // kitQRLevel is the error correction of the kit's QR code: high, because the
 // kit is printed and kept for years, folded, in a safe. The code is bigger for
-// it (45 modules a side for the key) and still easy to scan from a printed page.
+// it (41 modules a side for the key) and still easy to scan from a printed page.
 const kitQRLevel = qr.H
 
 // quietZone is the blank border round a QR code, in modules, which the standard
@@ -93,11 +94,17 @@ func (k *Kit) Check(typed string, n int) bool {
 	if k == nil || k.destroyed || n < 1 || n > len(k.key) {
 		return false
 	}
+	// Only ASCII is taken: letters of other alphabets that fold onto a letter of
+	// the key when their case changes (a long s onto an s) are not the key.
 	got := strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) {
+		switch {
+		case unicode.IsSpace(r):
 			return -1
+		case r >= 'a' && r <= 'z':
+			return r - 'a' + 'A'
+		default:
+			return r
 		}
-		return unicode.ToUpper(r)
 	}, typed)
 	return got == string(k.key[len(k.key)-n:])
 }
@@ -249,6 +256,10 @@ func WriteKit(path string, k *Kit) error {
 	if err := f.Close(); err != nil {
 		_ = os.Remove(path)
 		return fmt.Errorf("the recovery kit could not be written to %s: %w", path, err)
+	}
+	if err := syncFolder(filepath.Dir(path)); err != nil {
+		_ = os.Remove(path)
+		return fmt.Errorf("the recovery kit could not be made durable in %s: %w", path, err)
 	}
 	return nil
 }

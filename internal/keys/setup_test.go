@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1028,8 +1029,11 @@ func TestKeysAreLeftAloneWhenTheVaultCannotBeAskedWhetherItTookTheSetup(t *testi
 	}
 	s := confirmedSetup(t)
 	err := s.Keep(ctx, f.where())
-	if err == nil || !strings.Contains(err.Error(), "could not be asked whether it holds the setup") {
+	if !errors.Is(err, ErrUnknownOutcome) || !strings.Contains(err.Error(), "could not be asked") {
 		t.Fatalf("Keep gave %v", err)
+	}
+	if !KeepsTheKit(err) {
+		t.Fatal("the kit of a setup the vault may hold would be removed")
 	}
 	if has, _ := f.dir.HasOwner(); !has {
 		t.Fatal("the owner's keys were taken back although nobody knew whether the vault holds the setup")
@@ -1084,5 +1088,32 @@ func TestACancelAfterTheSetupWasKeptIsNotAFailedCheck(t *testing.T) {
 	s := confirmedSetup(t)
 	if err := s.Keep(ctx, f.where()); err != nil {
 		t.Fatalf("a good setup was reported as failed because of a Ctrl-C: %v", err)
+	}
+}
+
+func TestTheKitIsKeptWheneverTheVaultHoldsOrMayHoldTheSetup(t *testing.T) {
+	for name, c := range map[string]struct {
+		err  error
+		keep bool
+	}{
+		"the check afterwards failed":            {ErrCheckFailed, true},
+		"the check failed, wrapped":              {fmt.Errorf("%w (something)", ErrCheckFailed), true},
+		"the outcome is unknown":                 {ErrUnknownOutcome, true},
+		"the outcome is unknown, wrapped":        {fmt.Errorf("%w: and more %w", ErrUnknownOutcome, errors.New("x")), true},
+		"the kit was not confirmed":              {ErrNotConfirmed, false},
+		"keys were there already":                {ErrKeysExist, false},
+		"the vault was set up already":           {store.ErrAlreadySetUp, false},
+		"the vault refused":                      {errors.New("the vault would not take it"), false},
+		"no error":                               {nil, false},
+		"the vault refused as invalid":           {store.ErrInvalid, false},
+		"the audit log could not be written":     {fmt.Errorf("the audit log could not be written: %w", audit.ErrNoClock), false},
+		"a cancelled context":                    {context.Canceled, false},
+		"a deadline":                             {context.DeadlineExceeded, false},
+		"the owner's keys read back different":   {errors.New("reading them back gave other keys"), false},
+		"the vault may or may not hold it, text": {errors.New("the vault may or may not hold the setup"), false},
+	} {
+		if got := KeepsTheKit(c.err); got != c.keep {
+			t.Errorf("%s: KeepsTheKit = %v, want %v", name, got, c.keep)
+		}
 	}
 }

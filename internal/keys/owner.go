@@ -197,9 +197,9 @@ func (d *Dir) RemoveOwner() error {
 
 // readPrivate reads a private file. It refuses a link, a folder or a device in
 // its place, makes a file other users can read private (on systems that have
-// modes), and reads at most max bytes. If exact is not 0 the file must be
+// modes), and reads at most most bytes. If exact is not 0 the file must be
 // exactly that long.
-func readPrivate(path string, max, exact int) ([]byte, error) {
+func readPrivate(path string, most, exact int) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -215,13 +215,18 @@ func readPrivate(path string, max, exact int) ([]byte, error) {
 		return nil, fmt.Errorf("%s could not be opened: %w", path, err)
 	}
 	defer f.Close() //nolint:errcheck // read only
+	// What was opened must be the file that was looked at: a file that was swapped
+	// for a link or a device between the two is not read.
+	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("%s is not a plain file, so it was not used", path)
+	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
 		if err := f.Chmod(0o600); err != nil {
 			return nil, fmt.Errorf("%s can be read by other users and could not be made private: %w", path, err)
 		}
 	}
-	b, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
-	if err != nil || len(b) > max || (exact != 0 && len(b) != exact) {
+	b, err := io.ReadAll(io.LimitReader(f, int64(most)+1))
+	if err != nil || len(b) > most || (exact != 0 && len(b) != exact) {
 		clear(b)
 		return nil, fmt.Errorf("%s is not a key file of this version (it could not be read, or is not the right size)", path)
 	}
@@ -267,7 +272,32 @@ func writeNew(path string, data []byte) error {
 		}
 		return fmt.Errorf("%s could not be written: %w", path, err)
 	}
+	// The file is whole on disk, but its place in the folder is only in the cache
+	// until the folder is flushed too: a power cut after the vault has been told
+	// about the owner must not take the owner's only keys with it.
+	if err := syncFolder(filepath.Dir(path)); err != nil {
+		_ = os.Remove(path) // this call linked it a moment ago
+		return fmt.Errorf("%s could not be made durable: %w", path, err)
+	}
 	return nil
+}
+
+// syncFolder flushes a folder, so that the files linked into it survive a power
+// cut. It is a variable only so that a test can see it is called. A system whose
+// folders cannot be flushed (Windows) is left to flush them itself.
+var syncFolder = func(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	f, err := os.Open(dir) //nolint:gosec // the owner's own key folder
+	if err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // sameKeys reports whether two owners hold the same keys, by their public halves.

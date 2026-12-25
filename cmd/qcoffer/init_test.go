@@ -662,3 +662,71 @@ func TestInitPutsTheKeysAndTheServerNextToTheVaultByDefault(t *testing.T) {
 		t.Fatalf("exit %d: the hint does not name the server's folder:\n%s\n%s", code, out, errOut)
 	}
 }
+
+func TestInitRefusesAKitInAFolderThatLeadsToTheOwnersKeys(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need rights on this system")
+	}
+	f := newInitFiles(t, "")
+	if err := os.MkdirAll(f.keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// papers is a link to the folder of the owner's keys; later is a link to a
+	// folder that is not made yet.
+	papers := filepath.Join(f.dir, "papers")
+	if err := os.Symlink(f.keys, papers); err != nil {
+		t.Fatal(err)
+	}
+	f.kit = filepath.Join(papers, "kit.html")
+	code, _, errOut := setUp(t, f, last(4))
+	if code != 1 || !strings.Contains(errOut, "must not go in the folder of your owner keys") {
+		t.Fatalf("through a link: exit %d: %q", code, errOut)
+	}
+	if exists(filepath.Join(f.keys, "kit.html")) {
+		t.Fatal("a kit was written to the folder of the keys through a link")
+	}
+}
+
+func TestInitRefusesAKitInTheServersFolder(t *testing.T) {
+	f := newInitFiles(t, "")
+	if err := os.MkdirAll(f.data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.kit = filepath.Join(f.data, "kit.html")
+	code, _, errOut := setUp(t, f, last(4))
+	if code != 1 || !strings.Contains(errOut, "must not go in the folder of the server's keys") {
+		t.Fatalf("exit %d: %q", code, errOut)
+	}
+	if exists(f.kit) {
+		t.Fatal("a kit was written to the server's folder")
+	}
+}
+
+func TestResolveFollowsLinksInWhatIsThereAndKeepsWhatIsNot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("links need rights on this system")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := filepath.Join(dir, "real")
+	if err := os.Mkdir(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	for in, want := range map[string]string{
+		real:                                  real,
+		link:                                  real,
+		filepath.Join(link, "sub", "deeper"):  filepath.Join(real, "sub", "deeper"),
+		filepath.Join(dir, "nothing", "here"): filepath.Join(dir, "nothing", "here"),
+		filepath.Join(link, "..", "real"):     real,
+	} {
+		if got := resolve(in); got != want {
+			t.Errorf("resolve(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

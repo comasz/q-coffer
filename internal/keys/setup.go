@@ -31,6 +31,10 @@ var (
 	// ErrNotConfirmed means the kit has not been checked: nothing is kept until
 	// the owner has shown they can read it.
 	ErrNotConfirmed = errors.New("the recovery kit has not been checked yet, so nothing was kept")
+	// ErrUnknownOutcome means the vault reported an error for the setup and could
+	// not be asked whether it holds it, so the owner's keys were left in their
+	// folder and the vault may hold the recovery key's public half.
+	ErrUnknownOutcome = errors.New("the vault may or may not hold the setup")
 	// ErrCheckFailed means the keys were kept, and the check made afterwards found
 	// that what was kept is not what was made.
 	ErrCheckFailed = errors.New("the vault was set up, but a check made straight afterwards failed, so it should not be used: remove the vault file and the owner's key files, and set up again")
@@ -276,7 +280,7 @@ func (s *Setup) Keep(ctx context.Context, w Where) (err error) {
 		switch {
 		case lookErr != nil:
 			kept = true
-			return fmt.Errorf("the vault reported an error (%w) and could not be asked whether it holds the setup, so the owner's keys were left in their folder: check the vault before setting up again", err)
+			return fmt.Errorf("%w: the vault reported an error (%w) and could not be asked, so the owner's keys were left in their folder: check the vault before setting up again", ErrUnknownOutcome, err)
 		case !held:
 			if w.Log != nil {
 				event.Result = audit.Failed
@@ -310,6 +314,14 @@ func (w Where) holds(ctx context.Context, owner store.ID) (bool, error) {
 		return false, err
 	}
 	return k.Kind == store.KeyOwner, nil
+}
+
+// KeepsTheKit says whether the recovery kit of a setup that ended with this error
+// must be kept: the vault holds, or may hold, the public half of the recovery key,
+// and the kit is the only place its private half is. A kit is removed only when
+// the setup is known not to have been kept.
+func KeepsTheKit(err error) bool {
+	return errors.Is(err, ErrCheckFailed) || errors.Is(err, ErrUnknownOutcome)
 }
 
 // beforeVerify runs between the last write of a setup and the check made on what

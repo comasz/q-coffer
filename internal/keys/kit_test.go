@@ -571,3 +571,50 @@ func TestAPictureOfTheCodeIsFoundByAReaderAndNeverMisread(t *testing.T) {
 		t.Fatalf("a reader found only %d of %d codes in their pictures: the page is not drawing a code a reader can find", found, kits)
 	}
 }
+
+func TestOnlyAsciiLettersAreTakenForTheEndOfTheKey(t *testing.T) {
+	k := &Kit{key: []byte("AGE-SECRET-KEY-PQ-1QQQQQQSXKQ")}
+	for name, c := range map[string]struct {
+		typed string
+		want  bool
+	}{
+		"capitals":                      {"QSXKQ", true},
+		"small letters":                 {"qsxkq", true},
+		"a long s for the s":            {"Q\u017fXKQ", false},
+		"a kelvin sign for the k":       {"QSX\u212aQ", false},
+		"a dotless i":                   {"QSXKQ\u0131", false},
+		"a full-width letter":           {"\uff31SXKQ", false},
+		"a small letter with an accent": {"qsxk\u00e9", false},
+		"a no-break space between":      {"QS\u00a0XKQ", true},
+		"a zero-width space between":    {"QS\u200bXKQ", false},
+		"a combining mark on the last":  {"QSXKQ\u0301", false},
+	} {
+		if got := k.Check(c.typed, 5); got != c.want {
+			t.Errorf("%s: Check = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestTheKitsFolderIsFlushedAndAFailureTakesTheKitBack(t *testing.T) {
+	k, _, _ := kitFor(t)
+	dir := t.TempDir()
+	old := syncFolder
+	t.Cleanup(func() { syncFolder = old })
+	var seen []string
+	syncFolder = func(d string) error { seen = append(seen, d); return nil }
+	path := filepath.Join(dir, "kit.html")
+	if err := WriteKit(path, k); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 1 || seen[0] != dir {
+		t.Fatalf("the folder was flushed %v", seen)
+	}
+	syncFolder = func(string) error { return errors.New("the disk went away") }
+	path2 := filepath.Join(dir, "kit2.html")
+	if err := WriteKit(path2, k); err == nil || !strings.Contains(err.Error(), "made durable") {
+		t.Fatalf("a kit that could not be made durable gave %v", err)
+	}
+	if _, err := os.Stat(path2); err == nil {
+		t.Fatal("a kit that could not be made durable was left behind")
+	}
+}

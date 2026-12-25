@@ -610,3 +610,59 @@ func TestAFolderThatCannotBeLookedInIsAnErrorAndNotNoKeys(t *testing.T) {
 		t.Fatal("keys were saved in a folder that cannot be looked in")
 	}
 }
+
+func TestTheFolderIsFlushedAfterEachKeyIsLinkedIn(t *testing.T) {
+	d := newDir(t)
+	old := syncFolder
+	t.Cleanup(func() { syncFolder = old })
+	var calls []string
+	syncFolder = func(dir string) error {
+		// Each call comes after its file is in the folder.
+		id, sig := exists(filepath.Join(dir, OwnerIdentityFile)), exists(filepath.Join(dir, OwnerSigningFile))
+		calls = append(calls, fmt.Sprintf("%s:%v/%v", dir, id, sig))
+		return nil
+	}
+	if err := d.SaveOwner(newOwner(t), madeAt); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 2 || calls[0] != d.Path()+":true/false" || calls[1] != d.Path()+":true/true" {
+		t.Fatalf("the folder was flushed %v, want once after each of the two files", calls)
+	}
+}
+
+func TestAKeyThatCannotBeMadeDurableIsNotLeftBehind(t *testing.T) {
+	for n := 1; n <= 2; n++ {
+		d := newDir(t)
+		old := syncFolder
+		calls := 0
+		syncFolder = func(string) error {
+			calls++
+			if calls == n {
+				return errors.New("the disk went away")
+			}
+			return nil
+		}
+		err := d.SaveOwner(newOwner(t), madeAt)
+		syncFolder = old
+		if err == nil || !strings.Contains(err.Error(), "could not be made durable") {
+			t.Errorf("flush %d failing: %v", n, err)
+		}
+		if entries, _ := os.ReadDir(d.Path()); len(entries) != 0 {
+			t.Errorf("flush %d failing: %d files were left", n, len(entries))
+		}
+	}
+}
+
+func TestTheFolderOfAKeyCanReallyBeFlushed(t *testing.T) {
+	dir := t.TempDir()
+	if err := syncFolder(dir); err != nil {
+		t.Fatalf("a folder could not be flushed: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := syncFolder(filepath.Join(dir, "not-there")); err == nil {
+			t.Fatal("a folder that is not there was flushed")
+		}
+	}
+}
+
+func exists(path string) bool { _, err := os.Lstat(path); return err == nil }

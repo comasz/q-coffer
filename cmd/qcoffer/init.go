@@ -86,7 +86,7 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	if *dataDir == "" {
 		*dataDir = filepath.Join(filepath.Dir(*vault), "server")
 	}
-	if err := checkKitPlace(*kitPath, *keysDir); err != nil {
+	if err := checkKitPlace(*kitPath, *keysDir, *dataDir); err != nil {
 		return fail("%v", err)
 	}
 
@@ -146,9 +146,9 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	}
 
 	if err := setup.Keep(ctx, where); err != nil {
-		if errors.Is(err, keys.ErrCheckFailed) {
-			// The vault was set up. What is wrong cannot be told from here, so the
-			// kit file is left where it is, and the message says what to do.
+		if keys.KeepsTheKit(err) {
+			// The vault holds the setup or may hold it, and the kit is the only copy of
+			// the recovery key. It is left where it is, and the message says what to do.
 			kept = true
 		}
 		return fail("%s", setupRefusal(err, *keysDir))
@@ -184,7 +184,7 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 // anything is made: a file that is there, a folder that is not, and the folder
 // that holds the owner's keys, which would put the kit that belongs on paper next
 // to the keys that belong on this computer.
-func checkKitPlace(kit, keysDir string) error {
+func checkKitPlace(kit, keysDir, dataDir string) error {
 	if _, err := os.Lstat(kit); err == nil {
 		return fmt.Errorf("%s exists already, so the recovery kit was not written there; give a path that is not used", kit)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -197,13 +197,37 @@ func checkKitPlace(kit, keysDir string) error {
 	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
 		return fmt.Errorf("the folder for the recovery kit (%s) is not there; make it first", folder)
 	}
-	keys, err := filepath.Abs(keysDir)
-	if err == nil {
-		if rel, err := filepath.Rel(keys, folder); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("the recovery kit must not go in the folder of your owner keys (%s): the kit is for paper, and the keys stay on this computer", keysDir)
+	// Links are followed, so that a folder that leads into one of these is found
+	// too, and a folder that is not made yet counts by the place it will be made in.
+	resolved := resolve(folder)
+	for _, k := range []struct{ path, what string }{{keysDir, "your owner keys"}, {dataDir, "the server's keys"}} {
+		if rel, err := filepath.Rel(resolve(k.path), resolved); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("the recovery kit must not go in the folder of %s (%s): the kit is for paper, and those keys stay on this computer", k.what, k.path)
 		}
 	}
 	return nil
+}
+
+// resolve makes a path absolute and follows the links in the part of it that
+// exists, so that two paths to one folder compare equal. What does not exist yet
+// is added back as it was written.
+func resolve(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	rest := ""
+	for p := abs; ; {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
 }
 
 // setupRefusal says, in plain words, why a setup was not kept.
@@ -213,7 +237,7 @@ func setupRefusal(err error, keysDir string) string {
 		return fmt.Sprintf("%s already holds owner keys, so nothing was set up. They belong to the vault that was set up with them: to set up another vault, give another --keys-dir. If a setup stopped half way and you are sure no vault uses them, remove the key files in that folder yourself.", keysDir)
 	case errors.Is(err, store.ErrAlreadySetUp):
 		return "this vault was set up already, so nothing was changed. Your owner keys, recovery key and break-glass key cannot be made again."
-	case errors.Is(err, keys.ErrCheckFailed):
+	case keys.KeepsTheKit(err):
 		return err.Error()
 	default:
 		return fmt.Sprintf("the setup was not kept: %v", err)
