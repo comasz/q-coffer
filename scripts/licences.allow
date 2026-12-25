@@ -168,3 +168,13 @@ github.com/x448/float16 MIT
 github.com/google/go-tpm-tools Apache-2.0  # also BSD-3-Clause; the simulator below it is BSD-2-Clause
 github.com/google/go-cmp BSD-3-Clause
 go.uber.org/mock Apache-2.0
+# The QR code on the recovery kit. rsc.io/qr is compiled into the binary (three
+# packages, standard library only); its libqrencode folder is a cgo wrapper for
+# testing against the C library and is never compiled here (no cgo, not
+# imported). gozxing is a QR reader that only the tests of internal/keys use, to
+# check that the code on the kit scans back to the key; it is MIT, and its
+# LICENSE file also carries the Apache-2.0 text of the ZXing project it ports.
+# xerrors is its one dependency besides x/text.
+rsc.io/qr BSD-3-Clause
+github.com/makiuchi-d/gozxing MIT  # also Apache-2.0 (ZXing)
+golang.org/x/xerrors BSD-3-Clause

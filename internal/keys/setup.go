@@ -1,0 +1,319 @@
+package keys
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/comasz/q-coffer/internal/audit"
+	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/store"
+)
+
+// ShareLimits are the limits the owner's share of the break-glass key is sealed
+// and opened under. A share is at most 1046 bytes by its format (a secret of at
+// most 1024 bytes and 22 bytes of header) and is sealed to one recipient, so
+// these are facts about the format and not settings: nothing a person changes in
+// the settings can make a share that was sealed unreadable.
+var ShareLimits = crypto.Limits{MaxPlaintext: 1046, MaxRecipients: 1}
+
+// logEntryTimeout is the longest setup waits to write the entry that says it
+// failed, once its own work has been cancelled.
+const logEntryTimeout = 10 * time.Second
+
+// Errors a setup reports. Like the crypto errors they are written for the owner
+// and hold none of the keys.
+var (
+	// ErrNotConfirmed means the kit has not been checked: nothing is kept until
+	// the owner has shown they can read it.
+	ErrNotConfirmed = errors.New("the recovery kit has not been checked yet, so nothing was kept")
+	// ErrCheckFailed means the keys were kept, and the check made afterwards found
+	// that what was kept is not what was made.
+	ErrCheckFailed = errors.New("the vault was set up, but a check made straight afterwards failed, so it should not be used: remove the vault file and the owner's key files, and set up again")
+)
+
+// Setup is the keys of a new vault: the owner's, the recovery key and the
+// break-glass key, made in memory and not kept anywhere until [Setup.Keep]. The
+// private half of the recovery key is on the kit and nowhere else, and the whole
+// break-glass key is gone before NewSetup returns: only its public half and the
+// two shares it was split into are kept.
+type Setup struct {
+	owner  *Owner
+	kit    *Kit
+	record store.Setup
+
+	made      time.Time
+	confirmed bool
+}
+
+// NewSetup makes the three identities. It writes and sends nothing.
+func NewSetup(now time.Time) (s *Setup, err error) {
+	s = &Setup{made: now.UTC()}
+	defer func() {
+		if err != nil {
+			s.Destroy()
+			s = nil
+		}
+	}()
+
+	if s.owner, err = NewOwner(); err != nil {
+		return s, err
+	}
+	recovery, err := crypto.NewIdentity()
+	if err != nil {
+		return s, err
+	}
+	defer recovery.Destroy()
+	if s.kit, err = NewKit(recovery, s.owner.VerifyingKey(), s.made); err != nil {
+		return s, err
+	}
+	s.record = store.Setup{
+		OwnerSigning: s.owner.VerifyingKey(), OwnerRecipient: s.owner.Recipient(),
+		RecoveryRecipient: recovery.Recipient(), At: s.made,
+	}
+	for _, id := range []*store.ID{&s.record.OwnerID, &s.record.RecoveryID, &s.record.BreakGlassID} {
+		if *id, err = store.NewID(); err != nil {
+			return s, err
+		}
+	}
+	if err = s.splitBreakGlass(); err != nil {
+		return s, err
+	}
+	return s, nil
+}
+
+// splitBreakGlass makes the break-glass identity, splits it into the owner's
+// share, sealed to the owner, and the server's share, checks that the two give
+// the key back and that the owner's share opens, and wipes the key.
+func (s *Setup) splitBreakGlass() error {
+	glass, err := crypto.NewIdentity()
+	if err != nil {
+		return err
+	}
+	defer glass.Destroy()
+	s.record.BreakGlassRecipient = glass.Recipient()
+	text, err := glass.Export()
+	if err != nil {
+		return err
+	}
+	defer clear(text)
+	shares, err := crypto.Split(text, 2, 2)
+	if err != nil {
+		return err
+	}
+	owner, server := shares[0], shares[1]
+	defer owner.Destroy()
+	s.record.ServerShare = server
+
+	// The two shares must give back exactly this key, and the key they give back
+	// must be one identity with this public half. Split checks its own work; this
+	// checks that what was handed to it is what comes out.
+	whole, err := crypto.Combine(shares)
+	if err != nil {
+		return err
+	}
+	defer clear(whole)
+	back, err := crypto.ParseIdentity(whole)
+	if err != nil {
+		return errors.New("the break-glass key could not be put back together from its shares")
+	}
+	defer back.Destroy()
+	if !bytes.Equal(whole, text) || back.Recipient() != glass.Recipient() {
+		return errors.New("the break-glass key could not be put back together from its shares")
+	}
+
+	plain, err := owner.Export()
+	if err != nil {
+		return err
+	}
+	defer clear(plain)
+	if s.record.OwnerShare, err = crypto.Seal(plain, []crypto.Recipient{s.owner.Recipient()}, ShareLimits); err != nil {
+		return err
+	}
+	opened, err := crypto.Open(s.record.OwnerShare, s.owner.Identity, ShareLimits)
+	if err != nil {
+		return errors.New("the owner's share of the break-glass key could not be opened again")
+	}
+	defer clear(opened)
+	if !bytes.Equal(opened, plain) {
+		return errors.New("the owner's share of the break-glass key could not be opened again")
+	}
+	return nil
+}
+
+// Kit is the recovery kit: write it out, have the owner save it, and then
+// [Setup.Confirm] it.
+func (s *Setup) Kit() *Kit { return s.kit }
+
+// Owner is the owner's keys, as [Setup.Keep] will keep them.
+func (s *Setup) Owner() *Owner { return s.owner }
+
+// OwnerID is the id the owner's key entry has in the vault, which is also the
+// owner's id in the audit log.
+func (s *Setup) OwnerID() store.ID { return s.record.OwnerID }
+
+// Confirm checks the last n characters of the recovery key that the owner typed
+// from the kit they saved. Only a right answer lets [Setup.Keep] go on; a wrong
+// answer after a right one does not take it back.
+func (s *Setup) Confirm(typed string, n int) bool {
+	if s.kit.Check(typed, n) {
+		s.confirmed = true
+		return true
+	}
+	return false
+}
+
+// Destroy ends all use of the keys, the kit's text and the server's share. Call
+// it when the setup is done, whether it was kept or not.
+func (s *Setup) Destroy() {
+	if s == nil {
+		return
+	}
+	s.owner.Destroy()
+	s.kit.Destroy()
+	s.record.ServerShare.Destroy()
+}
+
+// Where is where a setup keeps what it made.
+type Where struct {
+	// Store is the vault, which gets the public keys and the two shares.
+	Store *store.Store
+	// Dir is the folder on this device that gets the owner's private keys.
+	Dir *Dir
+	// Log, if there is one, gets an entry for the setup before anything is
+	// kept, and an entry that it failed if the vault then refuses. A nil Log
+	// writes none: the vault has no server key yet.
+	Log *audit.Log
+}
+
+// Keep keeps what the setup made: the owner's private keys in the folder, the
+// public keys and the two shares in the vault, and an entry in the audit log. It
+// does nothing until the kit was confirmed, and it makes nothing twice: a folder
+// that holds owner keys already is [ErrKeysExist] and a vault that is set up is
+// [store.ErrAlreadySetUp], found before anything is written.
+//
+// The order is the one that loses nothing. The owner's keys go to the folder
+// first, because they exist nowhere else: a vault with an owner whose keys were
+// lost cannot be used. Then the audit entry, which is written before the thing it
+// says happened. Then the vault, in one transaction. If any step fails, what the
+// earlier steps made is taken back, so nothing is left half done. Last, what was
+// kept is read back from where it is kept, with the key that was saved, and the
+// owner's share is opened and put together with the server's: if that does not
+// give the break-glass key back, [ErrCheckFailed].
+func (s *Setup) Keep(ctx context.Context, w Where) (err error) {
+	if !s.confirmed {
+		return ErrNotConfirmed
+	}
+	if w.Store == nil || w.Dir == nil {
+		return errors.New("there is no vault or no folder to keep the keys in")
+	}
+	if has, err := w.Dir.HasOwner(); err != nil {
+		return err
+	} else if has {
+		return ErrKeysExist
+	}
+	for _, kind := range []store.KeyKind{store.KeyOwner, store.KeyRecovery, store.KeyBreakGlass} {
+		have, err := w.Store.PublicKeys(ctx, kind)
+		if err != nil {
+			return err
+		}
+		if len(have) > 0 {
+			return store.ErrAlreadySetUp
+		}
+	}
+
+	if err := w.Dir.SaveOwner(s.owner, s.made); err != nil {
+		return err
+	}
+	kept := false
+	defer func() {
+		if !kept {
+			if rmErr := w.Dir.RemoveOwner(); rmErr != nil {
+				err = fmt.Errorf("%w (and the owner's keys that were just made could not be taken back: %w)", err, rmErr)
+			}
+		}
+	}()
+	saved, err := w.Dir.LoadOwner()
+	if err != nil {
+		return err
+	}
+	same := sameKeys(saved, s.owner)
+	saved.Destroy()
+	if !same {
+		return errors.New("the owner's keys were written, but reading them back gave other keys, so nothing was kept")
+	}
+
+	event := audit.Event{ActorKind: crypto.ActorOwner, Actor: s.record.OwnerID, Action: audit.VaultCreated, Result: audit.OK}
+	if w.Log != nil {
+		if _, err := w.Log.Append(ctx, event); err != nil {
+			return fmt.Errorf("the audit log could not be written, so nothing was kept: %w", err)
+		}
+	}
+	if err := w.Store.Initialize(ctx, s.record, ShareLimits); err != nil {
+		if w.Log != nil {
+			late, cancel := context.WithTimeout(context.WithoutCancel(ctx), logEntryTimeout)
+			event.Result = audit.Failed
+			_, _ = w.Log.Append(late, event)
+			cancel()
+		}
+		return err
+	}
+	kept = true
+	return s.verify(ctx, w)
+}
+
+// verify reads back what Keep kept, from where it is kept.
+func (s *Setup) verify(ctx context.Context, w Where) error {
+	fail := func(what string) error { return fmt.Errorf("%w (%s)", ErrCheckFailed, what) }
+	disk, err := w.Dir.LoadOwner()
+	if err != nil {
+		return fail("the owner's keys could not be read from their folder")
+	}
+	defer disk.Destroy()
+	if !sameKeys(disk, s.owner) {
+		return fail("the owner's keys in their folder are not the ones that were made")
+	}
+	for _, want := range []store.PublicKey{
+		{ID: s.record.OwnerID, Kind: store.KeyOwner, Signing: s.record.OwnerSigning, Recipient: s.record.OwnerRecipient},
+		{ID: s.record.RecoveryID, Kind: store.KeyRecovery, Recipient: s.record.RecoveryRecipient},
+		{ID: s.record.BreakGlassID, Kind: store.KeyBreakGlass, Recipient: s.record.BreakGlassRecipient},
+	} {
+		got, err := w.Store.PublicKey(ctx, want.ID)
+		if err != nil || got.Kind != want.Kind || got.Signing != want.Signing || got.Recipient != want.Recipient {
+			return fail("a public key in the vault is not the one that was made")
+		}
+	}
+	shares, err := w.Store.BreakGlassShares(ctx, s.record.BreakGlassID)
+	if err != nil {
+		return fail("the shares of the break-glass key could not be read from the vault")
+	}
+	defer shares.Server.Destroy()
+	// The owner's share opens with the key that was saved to the folder, not the
+	// one in memory: that is the key the owner will have after a restart.
+	plain, err := crypto.Open(shares.Owner, disk.Identity, ShareLimits)
+	if err != nil {
+		return fail("the owner's share does not open with the owner's saved key")
+	}
+	defer clear(plain)
+	mine, err := crypto.ParseShare(plain)
+	if err != nil {
+		return fail("the owner's share is not a share")
+	}
+	defer mine.Destroy()
+	whole, err := crypto.Combine([]*crypto.Share{mine, shares.Server})
+	if err != nil {
+		return fail("the two shares do not belong together")
+	}
+	defer clear(whole)
+	back, err := crypto.ParseIdentity(whole)
+	if err != nil {
+		return fail("the two shares do not give a break-glass key")
+	}
+	defer back.Destroy()
+	if back.Recipient() != s.record.BreakGlassRecipient {
+		return fail("the two shares give another break-glass key than the one on record")
+	}
+	return nil
+}
