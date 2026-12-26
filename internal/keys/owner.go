@@ -5,16 +5,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keychain"
+	"github.com/comasz/q-coffer/internal/privatefs"
 )
 
 // The two files that hold the owner's private keys on a device.
@@ -182,9 +181,6 @@ func WithKeychain(kc keychain.Keychain, storage Storage) DirOption {
 // Without [WithKeychain] new keys go to plain files and wrapped keys cannot be
 // opened.
 func OpenDir(path string, opts ...DirOption) (*Dir, error) {
-	if path == "" {
-		return nil, errors.New("there is no folder for the owner's keys")
-	}
 	d := &Dir{path: path}
 	for _, o := range opts {
 		o(d)
@@ -192,21 +188,8 @@ func OpenDir(path string, opts ...DirOption) (*Dir, error) {
 	if d.keychain == nil && d.storage != StorageFile {
 		return nil, errors.New("the owner's keys were to be wrapped with the keychain, and there is no keychain")
 	}
-	info, err := os.Stat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if err := os.MkdirAll(path, 0o700); err != nil {
-			return nil, fmt.Errorf("the folder for the owner's keys (%s) could not be made: %w", path, err)
-		}
-		if err := os.Chmod(path, 0o700); err != nil { //nolint:gosec // a folder needs its search bit; the umask may have taken bits away, never added any
-			return nil, fmt.Errorf("the folder for the owner's keys (%s) could not be made private: %w", path, err)
-		}
-	case err != nil:
-		return nil, fmt.Errorf("the folder for the owner's keys (%s) could not be read: %w", path, err)
-	case !info.IsDir():
-		return nil, fmt.Errorf("%s is not a folder", path)
-	case runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0:
-		return nil, fmt.Errorf("the folder for the owner's keys (%s) can be opened by other users; make it private first (chmod 700)", path)
+	if err := privatefs.EnsureFolder(path, "the owner's keys"); err != nil {
+		return nil, err
 	}
 	return d, nil
 }
@@ -565,105 +548,27 @@ func (d *Dir) RemoveOwner(ctx context.Context) error {
 // modes), and reads at most most bytes. If exact is not 0 the file must be
 // exactly that long.
 func readPrivate(path string, most, exact int) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("%s is missing: restore it from a backup", path)
-		}
-		return nil, fmt.Errorf("%s could not be read: %w", path, err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a plain file, so it was not used", path)
-	}
-	f, err := os.Open(path) //nolint:gosec // the path is in the owner's own key folder
-	if err != nil {
-		return nil, fmt.Errorf("%s could not be opened: %w", path, err)
-	}
-	defer f.Close() //nolint:errcheck // read only
-	// What was opened must be the file that was looked at: a file that was swapped
-	// for a link or a device between the two is not read.
-	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return nil, fmt.Errorf("%s is not a plain file, so it was not used", path)
-	}
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		if err := f.Chmod(0o600); err != nil {
-			return nil, fmt.Errorf("%s can be read by other users and could not be made private: %w", path, err)
-		}
-	}
-	b, err := io.ReadAll(io.LimitReader(f, int64(most)+1))
-	if err != nil || len(b) > most || (exact != 0 && len(b) != exact) {
-		clear(b)
-		return nil, fmt.Errorf("%s is not a key file of this version (it could not be read, or is not the right size)", path)
-	}
-	return b, nil
+	return privatefs.ReadFile(path, most, exact)
 }
 
 // linkNew puts a finished file in its place without replacing one that is there.
 // It is a variable only so that a test can make the second key file fail.
 var linkNew = os.Link
 
-// writeNew writes data to a new file with mode 0600, whole or not at all: it is
-// written to a file of its own next to it, flushed, and linked into place, so a
-// file that somebody made in the meantime is never overwritten and a reader never
-// sees half a key.
+// writeNew writes data to a new file with mode 0600, whole or not at all, and
+// flushes the folder (see [privatefs.Ops.WriteNew]). A file that is there is
+// [ErrKeysExist].
 func writeNew(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("%s could not be written: %w", path, err)
+	err := privatefs.Ops{Link: linkNew, SyncFolder: syncFolder}.WriteNew(path, data, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return ErrKeysExist
 	}
-	name := tmp.Name()
-	fail := func(err error) error {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return fmt.Errorf("%s could not be written: %w", path, err)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		return fail(err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		return fail(err)
-	}
-	if err := tmp.Sync(); err != nil {
-		return fail(err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("%s could not be written: %w", path, err)
-	}
-	defer func() { _ = os.Remove(name) }()
-	if err := linkNew(name, path); err != nil {
-		if errors.Is(err, fs.ErrExist) {
-			return ErrKeysExist
-		}
-		return fmt.Errorf("%s could not be written: %w", path, err)
-	}
-	// The file is whole on disk, but its place in the folder is only in the cache
-	// until the folder is flushed too: a power cut after the vault has been told
-	// about the owner must not take the owner's only keys with it.
-	if err := syncFolder(filepath.Dir(path)); err != nil {
-		_ = os.Remove(path) // this call linked it a moment ago
-		return fmt.Errorf("%s could not be made durable: %w", path, err)
-	}
-	return nil
+	return err
 }
 
 // syncFolder flushes a folder, so that the files linked into it survive a power
-// cut. It is a variable only so that a test can see it is called. A system whose
-// folders cannot be flushed (Windows) is left to flush them itself.
-var syncFolder = func(dir string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
-	f, err := os.Open(dir) //nolint:gosec // the owner's own key folder
-	if err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
-}
+// cut. It is a variable only so that a test can see it is called.
+var syncFolder = privatefs.SyncFolder
 
 // sameKeys reports whether two owners hold the same keys, by their public halves.
 func sameKeys(a, b *Owner) bool {
