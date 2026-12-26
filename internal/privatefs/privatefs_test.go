@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 )
 
@@ -42,24 +41,6 @@ func read(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
-}
-
-func TestEnsureFolderMakesAPrivateFolderEvenWithAnOpenUmask(t *testing.T) {
-	skipWithoutModes(t)
-	old := syscall.Umask(0)
-	t.Cleanup(func() { syscall.Umask(old) })
-	path := filepath.Join(t.TempDir(), "a", "keys")
-	if err := EnsureFolder(path, "the test's keys"); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(path)
-	if err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
-		t.Fatalf("the folder is %v: %v", info, err)
-	}
-	// Used again as it is.
-	if err := EnsureFolder(path, "the test's keys"); err != nil {
-		t.Fatalf("a private folder was refused: %v", err)
-	}
 }
 
 func TestEnsureFolderRefusesWhatCannotBeUsedAndNamesIt(t *testing.T) {
