@@ -11,6 +11,7 @@ import (
 
 	"github.com/comasz/q-coffer/internal/audit"
 	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/keys"
 	"github.com/comasz/q-coffer/internal/settings"
 	"github.com/comasz/q-coffer/internal/store"
 )
@@ -102,7 +103,7 @@ func runAudit(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		_, _ = fmt.Fprintln(stderr, "Do not trust the history this vault shows. Keep a copy of the vault file as it is, and restore from a backup you trust.")
 		return 1
 	}
-	printReport(stdout, rep, kept != nil)
+	printReport(stdout, rep, kept != nil, keys.ShortFingerprint(server.Fingerprint()))
 	return 0
 }
 
@@ -130,7 +131,7 @@ func readServerKey(file, text string) (crypto.VerifyingKey, error) {
 	return key, nil
 }
 
-func printReport(w io.Writer, rep audit.Report, hadHead bool) {
+func printReport(w io.Writer, rep audit.Report, hadHead bool, fingerprint string) {
 	if rep.Entries == 0 {
 		_, _ = fmt.Fprintln(w, "The audit log is empty: nothing has been written to it yet.")
 		return
@@ -143,6 +144,8 @@ func printReport(w io.Writer, rep audit.Report, hadHead bool) {
 	if hadHead && rep.MatchedKept {
 		_, _ = fmt.Fprintln(w, "It still contains the entry you kept, unchanged.")
 	}
+	_, _ = fmt.Fprintf(w, "Server key checked with: %s\n", fingerprint)
+	_, _ = fmt.Fprintln(w, "Compare that with the audit-log key on your recovery kit. If they differ, the key you gave is not the one this vault was set up with, and this check proves nothing.")
 	_, _ = fmt.Fprintf(w, "Newest entry: %s\n", audit.FormatHead(rep.Head))
 	_, _ = fmt.Fprintln(w, "Keep that line. Next time pass it as --head: that is how you find out if newer entries were cut off, or the log was rewritten, which the log cannot show about itself.")
 	if !hadHead {

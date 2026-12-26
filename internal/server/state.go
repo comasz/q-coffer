@@ -11,12 +11,12 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/privatefs"
 	"github.com/comasz/q-coffer/internal/settings"
 )
 
@@ -71,7 +71,7 @@ func (st *State) Close() {
 // certificate. Only a missing certificate is made again, from the key that is
 // there; a missing TLS key with a certificate left is an error.
 func LoadState(dir string, set settings.Settings, now time.Time) (*State, error) {
-	if err := ensureFolder(dir); err != nil {
+	if err := privatefs.EnsureFolder(dir, "the server's keys"); err != nil {
 		return nil, err
 	}
 	certPath := filepath.Join(dir, TLSCertFile)
@@ -112,7 +112,7 @@ func LoadState(dir string, set settings.Settings, now time.Time) (*State, error)
 		if der, err = makeCertificate(st.TLSKey, set, now); err != nil {
 			return fail(err)
 		}
-		if err = writeAtomic(certPath, pemOf(der), 0o644); err != nil { //nolint:gosec // a public certificate
+		if err = writeNew(certPath, pemOf(der), 0o644); err != nil { //nolint:gosec // a public certificate
 			return fail(err)
 		}
 	} else if err != nil {
@@ -136,9 +136,9 @@ func LoadState(dir string, set settings.Settings, now time.Time) (*State, error)
 // to keep somewhere else. A file that is already there must say the same.
 func keepPublicHalf(path string, key *crypto.SigningKey) error {
 	want := key.VerifyingKey().String() + "\n"
-	f, err := openPlain(path)
+	f, err := privatefs.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return writeAtomic(path, []byte(want), 0o644) //nolint:gosec // a public key
+		return writeNew(path, []byte(want), 0o644) //nolint:gosec // a public key
 	}
 	if err != nil {
 		return err
@@ -190,33 +190,10 @@ func missingNames(dns []string, ips []net.IP, want []string) []string {
 	return out
 }
 
-// ensureFolder makes the data folder, or checks that the one that is there can
-// be used: a directory that only its owner can open.
-func ensureFolder(dir string) error {
-	if dir == "" {
-		return errors.New("there is no folder for the server's keys")
-	}
-	info, err := os.Stat(dir)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("the folder for the server's keys (%s) could not be made: %w", dir, err)
-		}
-		return os.Chmod(dir, 0o700) //nolint:gosec // a folder needs its search bit; the umask may have taken bits away, never added any
-	case err != nil:
-		return fmt.Errorf("the folder for the server's keys (%s) could not be read: %w", dir, err)
-	case !info.IsDir():
-		return fmt.Errorf("%s is not a folder", dir)
-	case runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0:
-		return fmt.Errorf("the folder for the server's keys (%s) can be opened by other users; make it private first (chmod 700)", dir)
-	}
-	return nil
-}
-
 // loadOrMakeKey reads the signing key in dir/name, or makes it and writes it.
 func loadOrMakeKey(dir, name string) (key *crypto.SigningKey, made bool, err error) {
 	path := filepath.Join(dir, name)
-	data, err := readPrivate(path, crypto.SigningKeySize)
+	data, err := privatefs.ReadFile(path, crypto.SigningKeySize, crypto.SigningKeySize)
 	if err == nil {
 		defer clear(data)
 		key, err = crypto.ParseSigningKey(data)
@@ -236,43 +213,16 @@ func loadOrMakeKey(dir, name string) (key *crypto.SigningKey, made bool, err err
 		return nil, false, err
 	}
 	defer clear(raw)
-	if err := writeAtomic(path, raw, 0o600); err != nil {
+	if err := writeNew(path, raw, 0o600); err != nil {
 		key.Destroy()
 		return nil, false, err
 	}
 	return key, true, nil
 }
 
-// readPrivate reads a private file of exactly size bytes. A file other users can
-// read is made private first. Anything but a plain file is refused.
-func readPrivate(path string, size int) ([]byte, error) {
-	f, err := openPlain(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close() //nolint:errcheck // read only
-	info, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("%s could not be read: %w", path, err)
-	}
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		if err := f.Chmod(0o600); err != nil {
-			return nil, fmt.Errorf("%s can be read by other users and could not be made private: %w", path, err)
-		}
-	}
-	if info.Size() != int64(size) {
-		return nil, fmt.Errorf("%s is not a key file of this version (it is %d bytes, not %d)", path, info.Size(), size)
-	}
-	b, err := io.ReadAll(io.LimitReader(f, int64(size)+1))
-	if err != nil || len(b) != size {
-		return nil, fmt.Errorf("%s could not be read to its end", path)
-	}
-	return b, nil
-}
-
 // readCertificate reads and decodes the certificate file.
 func readCertificate(path string) ([]byte, error) {
-	f, err := openPlain(path)
+	f, err := privatefs.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -288,62 +238,20 @@ func readCertificate(path string) ([]byte, error) {
 	return block.Bytes, nil
 }
 
-// openPlain opens a regular file for reading and refuses a link, a folder or a
-// device in its place.
-func openPlain(path string) (*os.File, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a plain file, so the server did not use it", path)
-	}
-	f, err := os.Open(path) //nolint:gosec // the path is in the server's own folder
-	if err != nil {
-		return nil, fmt.Errorf("%s could not be opened: %w", path, err)
-	}
-	return f, nil
-}
-
 func pemOf(der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
-// writeAtomic writes data to path so that the file is whole or not there: it is
-// written to a new file next to it, flushed, and renamed. It never replaces a
-// file that is already there.
-func writeAtomic(path string, data []byte, mode os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("%s could not be written: %w", path, err)
+// files are the system calls the server's files are written with. A variable
+// only so that a test can make them fail; the zero value is the real thing.
+var files privatefs.Ops
+
+// writeNew writes data to a new file with the given mode, whole or not at all,
+// and never over a file that is already there (see [privatefs.Ops.WriteNew]).
+func writeNew(path string, data []byte, mode os.FileMode) error {
+	err := files.WriteNew(path, data, mode)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s appeared while the server was starting; start it again", path)
 	}
-	name := tmp.Name()
-	cleanup := func() { _ = tmp.Close(); _ = os.Remove(name) }
-	if err := tmp.Chmod(mode); err != nil {
-		cleanup()
-		return fmt.Errorf("%s could not be written: %w", path, err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		cleanup()
-		return fmt.Errorf("%s could not be written: %w", path, err)
-	}
-	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return fmt.Errorf("%s could not be written: %w", path, err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("%s could not be written: %w", path, err)
-	}
-	// A link, not a rename, so that a file somebody made in the meantime is
-	// never overwritten.
-	if err := os.Link(name, path); err != nil {
-		_ = os.Remove(name)
-		if errors.Is(err, fs.ErrExist) {
-			return fmt.Errorf("%s appeared while the server was starting; start it again", path)
-		}
-		return fmt.Errorf("%s could not be written: %w", path, err)
-	}
-	_ = os.Remove(name)
-	return nil
+	return err
 }

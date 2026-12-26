@@ -13,6 +13,7 @@ import (
 
 	"github.com/comasz/q-coffer/internal/audit"
 	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/keys"
 	"github.com/comasz/q-coffer/internal/store"
 )
 
@@ -98,6 +99,12 @@ func TestAuditVerifyAcceptsAGoodLogAndPrintsTheHeadToKeep(t *testing.T) {
 	if strings.Contains(out, v.keyText) {
 		t.Fatal("the output repeats the key")
 	}
+	// It says which key it used, by the short fingerprint that goes on the
+	// recovery kit, and not by the key.
+	fp := keys.ShortFingerprint(v.key.VerifyingKey().Fingerprint())
+	if !strings.Contains(out, "Server key checked with: "+fp+"\n") || !strings.Contains(out, "audit-log key on your recovery kit") {
+		t.Fatalf("the check does not say which key it used: %s", out)
+	}
 
 	// With the head kept, the next check says it found the entry again.
 	code, out, errOut = runCLI("audit", "verify", "--vault", v.path, "--server-key", v.keyText, "--head", m[1])
@@ -109,7 +116,7 @@ func TestAuditVerifyAcceptsAGoodLogAndPrintsTheHeadToKeep(t *testing.T) {
 func TestAuditVerifyOnAnEmptyLogAndOneEntry(t *testing.T) {
 	v := newAuditVault(t, 0)
 	code, out, _ := runCLI("audit", "verify", "--vault", v.path, "--server-key-file", v.keyFile)
-	if code != 0 || !strings.Contains(out, "empty") {
+	if code != 0 || !strings.Contains(out, "empty") || strings.Contains(out, "checked with") {
 		t.Fatalf("exit %d: %s", code, out)
 	}
 	v = newAuditVault(t, 1)

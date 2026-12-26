@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/privatefs"
 	"github.com/comasz/q-coffer/internal/settings"
 )
 
@@ -480,5 +483,87 @@ func TestTheLimitsOfSettingsAndCryptoAreTheSame(t *testing.T) {
 	s.Server.Names = append(names, "one-more.example.com")
 	if err := s.Validate(); err == nil {
 		t.Fatal("the settings accept more names than a certificate can hold")
+	}
+}
+
+// Each file the server makes is flushed together with its folder: a power cut
+// after the first entry of the audit log was signed must not take the key that
+// signed it.
+func TestEveryFileTheServerMakesIsFlushedWithItsFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "server")
+	var mu sync.Mutex
+	var flushed []string
+	t.Cleanup(func() { files = privatefs.Ops{} })
+	files = privatefs.Ops{SyncFolder: func(d string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		// The file that was just linked is in the folder when it is flushed (the
+		// temporary name it was linked from may still be).
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			return err
+		}
+		n := 0
+		for _, e := range entries {
+			if !strings.Contains(e.Name(), ".tmp-") {
+				n++
+			}
+		}
+		flushed = append(flushed, strconv.Itoa(n))
+		return privatefs.SyncFolder(d)
+	}}
+	st, err := LoadState(dir, settings.Default(), stateNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// Four files are made (signing key, its public half, TLS key, certificate), each
+	// followed by a flush that already sees it.
+	if got := strings.Join(flushed, ","); got != "1,2,3,4" {
+		t.Fatalf("the folder held %s files at the flushes, want 1,2,3,4", got)
+	}
+	// A start that makes nothing flushes nothing.
+	flushed = nil
+	again, err := LoadState(dir, settings.Default(), stateNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.Close()
+	if len(flushed) != 0 {
+		t.Fatalf("a start that made nothing flushed %d times", len(flushed))
+	}
+}
+
+func TestAFolderThatCannotBeFlushedStopsTheStartAndLeavesNoKeyBehind(t *testing.T) {
+	for name, failAt := range map[string]int{"signing key": 1, "public half": 2, "TLS key": 3, "certificate": 4} {
+		dir := filepath.Join(t.TempDir(), "server")
+		calls := 0
+		t.Cleanup(func() { files = privatefs.Ops{} })
+		files = privatefs.Ops{SyncFolder: func(string) error {
+			calls++
+			if calls == failAt {
+				return errors.New("the disk said no")
+			}
+			return nil
+		}}
+		st, err := LoadState(dir, settings.Default(), stateNow)
+		if err == nil || !strings.Contains(err.Error(), "could not be made durable") {
+			if st != nil {
+				st.Close()
+			}
+			t.Errorf("%s: got %v", name, err)
+			continue
+		}
+		// What was refused is not there, so a later start makes it again; files made
+		// by the steps before are kept, because they were flushed.
+		entries, _ := os.ReadDir(dir)
+		if len(entries) != failAt-1 {
+			t.Errorf("%s: %d files are left, want %d", name, len(entries), failAt-1)
+		}
+		for _, e := range entries {
+			if strings.Contains(e.Name(), ".tmp-") {
+				t.Errorf("%s: a temporary file was left: %s", name, e.Name())
+			}
+		}
 	}
 }
