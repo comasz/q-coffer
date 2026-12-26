@@ -50,8 +50,9 @@ type Setup struct {
 	kit    *Kit
 	record store.Setup
 
-	made      time.Time
-	confirmed bool
+	made       time.Time
+	confirmed  bool
+	protection Protection
 }
 
 // NewSetup makes the three identities. It writes and sends nothing.
@@ -156,6 +157,10 @@ func (s *Setup) Kit() *Kit { return s.kit }
 // Owner is the owner's keys, as [Setup.Keep] will keep them.
 func (s *Setup) Owner() *Owner { return s.owner }
 
+// Protection says how [Setup.Keep] kept the owner's keys: wrapped with the
+// keychain or in plain files. It is [NotKept] until they were kept.
+func (s *Setup) Protection() Protection { return s.protection }
+
 // OwnerID is the id the owner's key entry has in the vault, which is also the
 // owner's id in the audit log.
 func (s *Setup) OwnerID() store.ID { return s.record.OwnerID }
@@ -242,18 +247,24 @@ func (s *Setup) Keep(ctx context.Context, w Where) (err error) {
 		return err
 	}
 
-	if err := w.Dir.SaveOwner(s.owner, s.made); err != nil {
+	protection, err := w.Dir.SaveOwner(ctx, s.owner, s.made)
+	if err != nil {
 		return err
 	}
+	s.protection = protection
 	kept := false
 	defer func() {
 		if !kept {
-			if rmErr := w.Dir.RemoveOwner(); rmErr != nil {
+			// Taking the keys back must not stop because the setup was stopped: an
+			// entry that is left in the keychain wraps nothing.
+			late, cancel := context.WithTimeout(context.WithoutCancel(ctx), finishTimeout)
+			defer cancel()
+			if rmErr := w.Dir.RemoveOwner(late); rmErr != nil {
 				err = fmt.Errorf("%w (and the owner's keys that were just made could not be taken back: %w)", err, rmErr)
 			}
 		}
 	}()
-	saved, err := w.Dir.LoadOwner()
+	saved, err := w.Dir.LoadOwner(ctx)
 	if err != nil {
 		return err
 	}
@@ -333,7 +344,7 @@ var beforeVerify = func() {}
 // verify reads back what Keep kept, from where it is kept.
 func (s *Setup) verify(ctx context.Context, w Where) error {
 	fail := func(what string) error { return fmt.Errorf("%w (%s)", ErrCheckFailed, what) }
-	disk, err := w.Dir.LoadOwner()
+	disk, err := w.Dir.LoadOwner(ctx)
 	if err != nil {
 		return fail("the owner's keys could not be read from their folder")
 	}

@@ -178,3 +178,14 @@ go.uber.org/mock Apache-2.0
 rsc.io/qr BSD-3-Clause
 github.com/makiuchi-d/gozxing MIT  # also Apache-2.0 (ZXing)
 golang.org/x/xerrors BSD-3-Clause
+# The operating system keychain (internal/keychain, which alone names these):
+# go-keyring and what it uses. It is the macOS `security` tool, the Secret
+# Service over D-Bus (godbus) and the Windows Credential Manager (wincred), all
+# pure Go. davecgh/go-spew, pmezard/go-difflib and gopkg.in/yaml.v3 are only in
+# the module graph, through the test dependencies of wincred; none is compiled.
+github.com/zalando/go-keyring MIT
+github.com/godbus/dbus/v5 BSD-2-Clause
+github.com/danieljoos/wincred MIT
+github.com/davecgh/go-spew ISC
+github.com/pmezard/go-difflib BSD-3-Clause
+gopkg.in/yaml.v3 Apache-2.0  # also MIT, for the parts ported from libyaml

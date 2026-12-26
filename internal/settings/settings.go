@@ -56,6 +56,7 @@ type Settings struct {
 	Audit      Audit      `toml:"audit"`
 	Passkeys   Passkeys   `toml:"passkeys"`
 	Recovery   Recovery   `toml:"recovery"`
+	Keys       Keys       `toml:"keys"`
 	BreakGlass BreakGlass `toml:"break_glass"`
 	Hints      []Hint     `toml:"format_hints"`
 }
@@ -270,6 +271,7 @@ func Default() Settings {
 			FailedLoginWindow:  Duration(10 * time.Minute),
 		},
 		Recovery: Recovery{ConfirmCharacters: 4, ConfirmAttempts: 3},
+		Keys:     Keys{Storage: KeysAuto, KeychainTimeout: Duration(time.Minute)},
 		BreakGlass: BreakGlass{
 			ShowFor:       Duration(time.Minute),
 			WaitingPeriod: 0,
@@ -395,6 +397,9 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := s.Recovery.validate(); err != nil {
+		return err
+	}
+	if err := s.Keys.validate(); err != nil {
 		return err
 	}
 	for name, v := range map[string]int{

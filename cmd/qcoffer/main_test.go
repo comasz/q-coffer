@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/comasz/q-coffer/internal/keychain"
+	"github.com/comasz/q-coffer/internal/keychain/keychaintest"
 )
 
 func TestRun(t *testing.T) {
@@ -34,4 +39,16 @@ func TestRun(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMain gives every test a computer with no keychain, so that none of them
+// can reach a real one (the real adapter refuses inside a test binary anyway). A
+// test that wants a keychain installs its own with useKeychain.
+func TestMain(m *testing.M) {
+	newKeychain = func(time.Duration) keychain.Keychain {
+		none := keychaintest.New()
+		none.Unavailable()
+		return none
+	}
+	os.Exit(m.Run())
 }

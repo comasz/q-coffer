@@ -13,7 +13,7 @@ Use [Task](https://taskfile.dev) (go-task) with a single `Taskfile.yml` at the r
 | `setup` | Download Go modules and web app dependencies | |
 | `build` | Build the web app, embed it, build `bin/qcoffer` | |
 | `test` | All unit tests with the race detector | Fake secrets only; no network except `httptest` servers |
-| `test-interop` | Decrypt q-coffer exports with the standard `age` tool, and check q-coffer signatures with OpenSSL | Each part skips cleanly when its tool is missing (for signatures, an OpenSSL that knows ML-DSA, version 3.5 or newer), unless `QCOFFER_TEST_REQUIRE_AGE` or `QCOFFER_TEST_REQUIRE_OPENSSL_MLDSA` is set, which makes a missing tool a failure |
+| `test-interop` | Decrypt q-coffer exports and the file that wraps the owner's keys with the standard `age` tool, and check q-coffer signatures with OpenSSL | Each part skips cleanly when its tool is missing (for signatures, an OpenSSL that knows ML-DSA, version 3.5 or newer), unless `QCOFFER_TEST_REQUIRE_AGE` or `QCOFFER_TEST_REQUIRE_OPENSSL_MLDSA` is set, which makes a missing tool a failure |
 | `fuzz` | Run the fuzz tests for a short, fixed time | |
 | `lint` | `go vet`, golangci-lint, `check-crypto` | |
 | `format` | Format Go and TypeScript | |
@@ -22,6 +22,8 @@ Use [Task](https://taskfile.dev) (go-task) with a single `Taskfile.yml` at the r
 | `check-data` | Fail if a vault database, export, backup, key file or `.env` is tracked by git | |
 | `check-crypto` | Fail if any package outside `internal/crypto` imports a cryptographic package, or any banned algorithm is imported anywhere | Core security invariant. The WebAuthn library may be named by `internal/passkey` only |
 | `dev` | Run the vault locally with a throwaway data directory and fake secrets | |
+
+**Tests never reach a real keychain.** The program gets its keychain from one function that a test replaces, and the adapter for the real one refuses every call inside a test binary, so a test that forgets to give itself a keychain finds none. `internal/keychain/keychaintest` has a keychain in memory with a fault for every way a real one misbehaves (locked, denied, slow, gone, forgetful), and one set of checks that it and the adapter must both pass.
 
 **Tasks that must never exist:** anything that prints a secret, a private key or the `.env` file; anything that turns off TLS or post-quantum key exchange; anything that talks to a real secret service or a real account.
 

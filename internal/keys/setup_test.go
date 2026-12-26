@@ -261,7 +261,7 @@ func TestAConfirmedSetupSetsTheVaultUp(t *testing.T) {
 		}
 	}
 	// The folder: the owner's keys, the same ones.
-	disk, err := f.dir.LoadOwner()
+	disk, err := loadOwner(f.dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -627,7 +627,7 @@ func TestSetupsThatRaceForOneVaultAndOneFolderHaveOneWinner(t *testing.T) {
 		t.Fatal("no setup won")
 	}
 	// What is in the folder and the vault is the winner's, whole.
-	disk, err := wheres[0].Dir.LoadOwner()
+	disk, err := loadOwner(wheres[0].Dir)
 	if err != nil {
 		t.Fatalf("the winner's keys cannot be read: %v", err)
 	}
@@ -719,7 +719,7 @@ func TestTheCheckAfterwardsCatchesWhatWasNotKept(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := dir.SaveOwner(s.Owner(), madeAt); err != nil {
+		if err := saveOwner(dir, s.Owner(), madeAt); err != nil {
 			t.Fatal(err)
 		}
 		if err := st.Initialize(ctx, rec, ShareLimits); err != nil {
@@ -744,17 +744,17 @@ func TestTheCheckAfterwardsCatchesOtherKeysInTheFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Somebody swaps the folder's keys for another pair.
-	if err := f.dir.RemoveOwner(); err != nil {
+	if err := removeOwner(f.dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.dir.SaveOwner(newOwner(t), madeAt); err != nil {
+	if err := saveOwner(f.dir, newOwner(t), madeAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.verify(ctx, f.where()); !errors.Is(err, ErrCheckFailed) {
 		t.Fatalf("a folder with other keys gave %v", err)
 	}
 	// And a folder with no keys.
-	if err := f.dir.RemoveOwner(); err != nil {
+	if err := removeOwner(f.dir); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.verify(ctx, f.where()); !errors.Is(err, ErrCheckFailed) {
@@ -923,10 +923,10 @@ func TestTheCheckAfterwardsCatchesAFolderWithTheRightIdentityAndOtherSigningKey(
 	if err := s.Keep(ctx, f.where()); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.dir.RemoveOwner(); err != nil {
+	if err := removeOwner(f.dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.dir.SaveOwner(&Owner{Identity: s.Owner().Identity, Signing: newOwner(t).Signing}, madeAt); err != nil {
+	if err := saveOwner(f.dir, &Owner{Identity: s.Owner().Identity, Signing: newOwner(t).Signing}, madeAt); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.verify(ctx, f.where()); !errors.Is(err, ErrCheckFailed) {

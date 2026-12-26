@@ -25,7 +25,7 @@ func TestANewFolderIsUsableWhateverTheUmaskTakesAway(t *testing.T) {
 	if err != nil || fi.Mode().Perm() != 0o700 {
 		t.Fatalf("the folder is %v: %v", fi.Mode().Perm(), err)
 	}
-	if err := d.SaveOwner(newOwner(t), madeAt); err != nil {
+	if err := saveOwner(d, newOwner(t), madeAt); err != nil {
 		t.Fatalf("a key could not be saved in the new folder: %v", err)
 	}
 }
