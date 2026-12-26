@@ -227,7 +227,21 @@ func TestInitSetsAVaultUpAndNeverPrintsAKey(t *testing.T) {
 			t.Errorf("the fingerprint %q is not both on the screen and on the kit", fp)
 		}
 	}
-	if !strings.Contains(out, "owner key "+ownerFP+", recovery key "+recoveryFP) {
+	// The audit-log key's fingerprint is on the kit and on the screen too, taken
+	// from the server's own public file, which is what the owner keeps elsewhere.
+	pubText, err := os.ReadFile(filepath.Join(f.data, server.SigningPublicFile)) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverKey, err := crypto.ParseVerifyingKeyText(strings.TrimSpace(string(pubText)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditFP := keys.ShortFingerprint(serverKey.Fingerprint())
+	if !strings.Contains(kit, "Audit-log key: "+auditFP) {
+		t.Errorf("the kit does not hold the audit-log key's fingerprint %q", auditFP)
+	}
+	if !strings.Contains(out, "owner key "+ownerFP+", recovery key "+recoveryFP+", audit-log key "+auditFP) {
 		t.Errorf("the fingerprints are not under their own labels:\n%s", out)
 	}
 	glass, err := st.PublicKeys(ctx, store.KeyBreakGlass)
@@ -248,6 +262,10 @@ func TestInitSetsAVaultUpAndNeverPrintsAKey(t *testing.T) {
 	}
 	if !strings.Contains(vOut.String(), "Newest entry: 1:") {
 		t.Fatalf("the log does not hold exactly the setup: %q", vOut.String())
+	}
+	// The check names the key it used by the fingerprint that is on the kit.
+	if !strings.Contains(vOut.String(), "Server key checked with: "+auditFP+"\n") {
+		t.Fatalf("the check does not say which key it used, as the kit does: %q", vOut.String())
 	}
 	if !strings.Contains(out, "Copy "+filepath.Join(f.data, server.SigningPublicFile)) {
 		t.Error("the first setup does not tell the owner to copy the server's public key away")

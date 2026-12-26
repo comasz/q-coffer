@@ -32,6 +32,7 @@ type Kit struct {
 	key       []byte // the recovery identity as text, "AGE-SECRET-KEY-PQ-1..."
 	recovery  crypto.Recipient
 	owner     crypto.VerifyingKey
+	audit     crypto.VerifyingKey // the server key that signs the audit log; zero when not given
 	made      time.Time
 	destroyed bool
 }
@@ -68,6 +69,24 @@ func (k *Kit) RecoveryFingerprint() string { return ShortFingerprint(k.recovery.
 
 // OwnerFingerprint is described with [Kit.RecoveryFingerprint].
 func (k *Kit) OwnerFingerprint() string { return ShortFingerprint(k.owner.Fingerprint()) }
+
+// SetAuditKey puts the server's audit-log key on the kit, as a fingerprint. The
+// kit is kept on paper, away from the computer, so the fingerprint is an anchor
+// that does not depend on the vault: `qcoffer audit verify` prints the fingerprint
+// of the key it checked the log with, and a log checked with a key whose
+// fingerprint is not the one on the paper was not signed by the server this vault
+// was set up with. It must be set before the page is made. A zero key takes the
+// line off the page.
+func (k *Kit) SetAuditKey(key crypto.VerifyingKey) { k.audit = key }
+
+// AuditFingerprint is the short fingerprint of the audit-log key set with
+// [Kit.SetAuditKey], or "" when none was set.
+func (k *Kit) AuditFingerprint() string {
+	if k.audit.IsZero() {
+		return ""
+	}
+	return ShortFingerprint(k.audit.Fingerprint())
+}
 
 // ShortFingerprint writes the first 16 characters of a hex fingerprint in groups
 // of four ("a1b2 c3d4 e5f6 0718"). The empty fingerprint stays empty.
@@ -128,6 +147,7 @@ func (k *Kit) HTML() ([]byte, error) {
 		QR:                  template.HTML(qrSVG(code)), //nolint:gosec // built from the modules of the code by qrSVG: numbers and fixed text only
 		RecoveryFingerprint: k.RecoveryFingerprint(),
 		OwnerFingerprint:    k.OwnerFingerprint(),
+		AuditFingerprint:    k.AuditFingerprint(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("the recovery kit could not be written: %w", err)
@@ -168,6 +188,7 @@ type kitPage struct {
 	QR                  template.HTML
 	RecoveryFingerprint string
 	OwnerFingerprint    string
+	AuditFingerprint    string // empty when the kit was made without the audit-log key
 }
 
 var kitTemplate = template.Must(template.New("kit").Parse(`<!DOCTYPE html>
@@ -205,9 +226,10 @@ pre { font: 10pt/1.4 ui-monospace, Menlo, Consolas, monospace; border: 1px solid
 <div class="qr">{{.QR}}</div>
 <p>The same key as text:</p>
 <div class="key">{{.Key}}</div>
-<p class="facts">Recovery key: {{.RecoveryFingerprint}}<br>Owner key: {{.OwnerFingerprint}}</p>
-<p>The two lines above are fingerprints. They hold nothing secret and tell you later which vault this kit belongs to.</p>
-
+<p class="facts">Recovery key: {{.RecoveryFingerprint}}<br>Owner key: {{.OwnerFingerprint}}{{if .AuditFingerprint}}<br>Audit-log key: {{.AuditFingerprint}}{{end}}</p>
+<p>The lines above are fingerprints. They hold nothing secret and tell you later which vault this kit belongs to.</p>
+{{if .AuditFingerprint}}<p>The audit-log key is the server's: it signs every entry of the vault's activity log. When you check the log with <code>qcoffer audit verify</code>, it prints the fingerprint of the key it used. If that is not the fingerprint here, the key you gave is not the one this vault was set up with, so do not trust the result.</p>
+{{end}}
 <h2>What it is for</h2>
 <p>If you lose your phone, your passkeys and the computer that holds your owner keys, this key still opens everything in your vault, break-glass items included. There is no back door: without this page, or a device that holds your keys, the data is gone.</p>
 <p>It opens what was sealed to it. It does not sign you in, add agents or approve anything: to carry on, open your secrets as below and put them in a new vault.</p>

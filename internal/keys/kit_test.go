@@ -337,6 +337,78 @@ func TestTheKitsFingerprintsTellTheKeysApart(t *testing.T) {
 	}
 }
 
+// auditKey makes a verifying key for the server's audit log.
+func auditKey(t *testing.T) crypto.VerifyingKey {
+	t.Helper()
+	k, err := crypto.NewSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(k.Destroy)
+	return k.VerifyingKey()
+}
+
+func TestTheKitShowsTheAuditKeyOnlyWhenGivenOne(t *testing.T) {
+	k, key, _ := kitFor(t)
+	if k.AuditFingerprint() != "" {
+		t.Fatalf("a kit with no audit key shows %q", k.AuditFingerprint())
+	}
+	bare, err := k.HTML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(bare), "Audit-log key") || strings.Contains(string(bare), "audit verify") {
+		t.Fatal("a kit with no audit key talks about one")
+	}
+
+	audit := auditKey(t)
+	k.SetAuditKey(audit)
+	want := ShortFingerprint(audit.Fingerprint())
+	if got := k.AuditFingerprint(); got != want || len(got) != 19 {
+		t.Fatalf("the kit shows %q for the audit key, want %q", got, want)
+	}
+	page, err := k.HTML()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(page)
+	line := "Recovery key: " + k.RecoveryFingerprint() + "<br>Owner key: " + k.OwnerFingerprint() + "<br>Audit-log key: " + want + "</p>"
+	if !strings.Contains(text, line) {
+		t.Errorf("the three fingerprints are not together on the page")
+	}
+	if n := strings.Count(text, want); n != 1 {
+		t.Errorf("the audit fingerprint is on the page %d times, want once", n)
+	}
+	if !strings.Contains(text, "qcoffer audit verify") {
+		t.Error("the page does not say what the audit key is for")
+	}
+	// Only the short fingerprint goes on paper: neither the key nor the whole
+	// fingerprint, and nothing about the recovery key changed.
+	for _, leak := range []string{audit.String(), audit.Fingerprint(), audit.Fingerprint()[:20]} {
+		if strings.Contains(text, leak) {
+			t.Errorf("the page holds more of the audit key than its short fingerprint")
+		}
+	}
+	if n := strings.Count(text, key); n != 1 {
+		t.Errorf("the recovery key is on the page %d times, want once", n)
+	}
+	// The page stays one that loads and runs nothing.
+	for _, bad := range []string{"<script", "<link", "<img", "href=", "src=", "http://", "https://", "url("} {
+		if strings.Contains(strings.ToLower(text), bad) {
+			t.Errorf("the page holds %q", bad)
+		}
+	}
+	// Another audit key is another page, and a zero key takes the line off again.
+	k.SetAuditKey(auditKey(t))
+	if other, _ := k.HTML(); string(other) == text {
+		t.Error("two audit keys made the same page")
+	}
+	k.SetAuditKey(crypto.VerifyingKey{})
+	if again, _ := k.HTML(); string(again) != string(bare) || k.AuditFingerprint() != "" {
+		t.Error("a zero audit key left something on the page")
+	}
+}
+
 func TestTheOwnerTypesTheEndOfTheKey(t *testing.T) {
 	k, key, _ := kitFor(t)
 	end4 := key[len(key)-4:]

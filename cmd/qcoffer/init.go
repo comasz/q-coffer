@@ -133,6 +133,10 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return fail("the keys could not be made: %v", err)
 	}
 	defer setup.Destroy()
+	// The kit is on paper, away from this computer: the fingerprint of the key that
+	// signs the audit log goes on it, so that a check of the log later has an anchor
+	// that the vault and this computer cannot change.
+	setup.Kit().SetAuditKey(state.Signing.VerifyingKey())
 	if err := keys.WriteKit(*kitPath, setup.Kit()); err != nil {
 		return fail("%v", err)
 	}
@@ -175,8 +179,8 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	}
 	_, _ = fmt.Fprintf(stdout, "  Recovery kit:     %s\n", *kitPath)
 	_, _ = fmt.Fprintln(stdout, "                    Print it, keep the paper offline, then delete this file.")
-	_, _ = fmt.Fprintf(stdout, "  Fingerprints:     owner key %s, recovery key %s\n", owner, recovery)
-	_, _ = fmt.Fprintln(stdout, "                    They are on the kit as well, and tell you later which vault it belongs to.")
+	_, _ = fmt.Fprintf(stdout, "  Fingerprints:     owner key %s, recovery key %s, audit-log key %s\n", owner, recovery, setup.Kit().AuditFingerprint())
+	_, _ = fmt.Fprintln(stdout, "                    They are on the kit as well, and tell you later which vault it belongs to. \"qcoffer audit verify\" prints the audit-log one for the key it checks with.")
 	_, _ = fmt.Fprintln(stdout, "  Break glass:      the break-glass key was split in two and is kept whole nowhere.")
 	if state.New {
 		_, _ = fmt.Fprintf(stdout, "  Server keys:      made in %s.\n", *dataDir)
