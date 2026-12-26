@@ -20,11 +20,26 @@ var newKeychain = func(timeout time.Duration) keychain.Keychain { return keychai
 // openKeysDir opens the folder of the owner's keys with the keychain and the way
 // of keeping keys that the settings name. It makes the folder if it is not there.
 func openKeysDir(path string, cfg settings.Settings) (*keys.Dir, error) {
-	storage, err := keys.ParseStorage(cfg.Keys.Storage)
+	storage, err := storageFor(cfg.Keys.Storage)
 	if err != nil {
 		return nil, err
 	}
 	return keys.OpenDir(path, keys.WithKeychain(newKeychain(cfg.Keys.KeychainTimeout.D()), storage))
+}
+
+// storageFor is the one place that reads the setting keys.storage into the way
+// the keys folder keeps new keys. The settings have refused any other value
+// already; this refuses it again rather than guess.
+func storageFor(setting string) (keys.Storage, error) {
+	switch setting {
+	case settings.KeysAuto:
+		return keys.StorageAuto, nil
+	case settings.KeysKeychain:
+		return keys.StorageKeychain, nil
+	case settings.KeysFile:
+		return keys.StorageFile, nil
+	}
+	return keys.StorageFile, fmt.Errorf("keys.storage must be %q, %q or %q", settings.KeysAuto, settings.KeysKeychain, settings.KeysFile)
 }
 
 // openExistingKeysDir is openKeysDir for a command that only looks at keys: a

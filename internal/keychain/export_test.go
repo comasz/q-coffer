@@ -35,7 +35,7 @@ func NewFor(lib interface {
 	del(service, account string) error
 }, timeout time.Duration, m Machine) Keychain {
 	return &system{
-		b: lib, timeout: timeout, goos: m.GOOS, uid: m.UID,
+		b: lib, timeout: timeout, goos: m.GOOS, uid: m.UID, underTest: underGoTest,
 		getenv: func(k string) string { return m.Env[k] },
 		exists: func(p string) bool { return m.Files[p] },
 	}
@@ -43,3 +43,12 @@ func NewFor(lib interface {
 
 // NoSessionBus is the question the adapter asks of a Linux machine.
 var NoSessionBus = noSessionBus
+
+// UnderGoTest is the question the adapter asks to know that it runs in a test.
+var UnderGoTest = underGoTest
+
+// ForTestingTheGuard returns the adapter as System makes it, over a library the
+// test gives, to see that it refuses inside a test binary.
+func ForTestingTheGuard(lib Stub) Keychain {
+	return &system{b: lib, timeout: time.Minute, goos: "darwin", getenv: func(string) string { return "" }, exists: func(string) bool { return false }, refuseInTests: true, underTest: underGoTest}
+}

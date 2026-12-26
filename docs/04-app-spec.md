@@ -103,7 +103,7 @@ The owner's two private keys are on the device that set the vault up, in `--keys
 
 **What wrapping protects, and what it does not.** A copy of the keys folder alone, from a backup, a synced folder or a copied disk, opens nothing. A program that runs as the same user while the keychain is unlocked can ask the keychain for the key, as q-coffer does, so wrapping is not a protection from the owner's own computer being taken over (see the [security model](../SECURITY_MODEL.md)). The cost is that **the keys are tied to the keychain**: if it is reset, or the folder is copied to another computer, the keys cannot be opened and are not made again, because a new key would not open the old file. The recovery kit still opens every secret (see [the recovery kit](#the-recovery-kit); the export that it opens, `qcoffer export`, is not built yet), and a new vault can be started.
 
-**`qcoffer keys check`** opens the owner's keys, says how they are kept, and prints the fingerprint of the owner key (it holds nothing secret and is the one on the recovery kit), so that the owner can see that the keys still open before they are needed. It changes nothing and never makes the folder.
+**`qcoffer keys check`** opens the owner's keys, says how they are kept, and prints the fingerprint of the owner key (it holds nothing secret and is the one on the recovery kit), so that the owner can see that the keys still open before they are needed. It changes nothing and never makes the folder, except that a key file that other users could read is made private, as every use of the keys does.
 
 ```
 qcoffer keys check (--keys-dir DIR | --vault FILE) [--config qcoffer.toml]

@@ -19,8 +19,9 @@ Looks after your owner keys on this computer.
 
   check     Opens the keys and says how they are kept: wrapped with a key in this
             computer's keychain, or in plain files that only you can read. It
-            prints the fingerprint of the owner key, which holds nothing secret,
-            and changes nothing.
+            prints the fingerprint of the owner key, which holds nothing secret.
+            It changes nothing, except that a key file that other users could
+            read is made private, as every use of the keys does.
   protect   Moves keys that are in plain files under the keychain: it wraps them,
             opens the wrapped keys again to see that they are the same, and only
             then overwrites and removes the plain files. If it is stopped half

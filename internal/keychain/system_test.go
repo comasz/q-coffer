@@ -319,3 +319,87 @@ func TestACallWithAnEndedContextIsNeverMadeToTheLibrary(t *testing.T) {
 		t.Fatalf("the library was called %d times for a context that had ended", calls.Load())
 	}
 }
+
+func TestACallThatTookEffectAfterItWasGivenUpOnIsTakenBack(t *testing.T) {
+	release := make(chan struct{})
+	deleted := make(chan string, 4)
+	var sets atomic.Int32
+	kc := keychain.NewFor(keychain.Stub{
+		Get: func(string, string) (string, error) { return "", keyring.ErrNotFound },
+		Set: func(_, account, _ string) error { sets.Add(1); <-release; return nil },
+		Del: func(_, account string) error { deleted <- account; return nil },
+	}, 50*time.Millisecond, desktop)
+	if err := kc.Set(bg, acct, "v"); !errors.Is(err, keychain.ErrTimeout) {
+		t.Fatalf("Set: %v", err)
+	}
+	select {
+	case a := <-deleted:
+		t.Fatalf("an entry was removed before the call had finished: %q", a)
+	default:
+	}
+	close(release) // the owner unlocks the keychain at last, and the old Set lands
+	select {
+	case a := <-deleted:
+		if a != acct {
+			t.Fatalf("the entry removed is %q, not %q", a, acct)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a Set that landed after it was given up on left its entry behind")
+	}
+}
+
+func TestACallThatFailedAfterItWasGivenUpOnHasNothingToTakeBack(t *testing.T) {
+	release := make(chan struct{})
+	var deletes atomic.Int32
+	done := make(chan struct{})
+	kc := keychain.NewFor(keychain.Stub{
+		Get: func(string, string) (string, error) { return "", keyring.ErrNotFound },
+		Set: func(string, string, string) error {
+			<-release
+			defer close(done)
+			return errors.New("test-keychain-said-no")
+		},
+		Del: func(string, string) error { deletes.Add(1); return nil },
+	}, 50*time.Millisecond, desktop)
+	if err := kc.Set(bg, acct, "v"); !errors.Is(err, keychain.ErrTimeout) {
+		t.Fatalf("Set: %v", err)
+	}
+	close(release)
+	<-done
+	time.Sleep(50 * time.Millisecond)
+	if deletes.Load() != 0 {
+		t.Fatal("an entry was removed for a call that failed")
+	}
+}
+
+func TestACallThatIsAnswerInTimeIsNeverTakenBack(t *testing.T) {
+	var deletes atomic.Int32
+	kc := keychain.NewFor(keychain.Stub{
+		Get: func(string, string) (string, error) { return "", keyring.ErrNotFound },
+		Set: func(string, string, string) error { return nil },
+		Del: func(string, string) error { deletes.Add(1); return nil },
+	}, time.Minute, desktop)
+	for range 50 {
+		if err := kc.Set(bg, acct+"x", "v"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	if deletes.Load() != 0 {
+		t.Fatalf("%d entries were removed that were kept in time", deletes.Load())
+	}
+}
+
+func TestTheGuardKnowsATestBinaryAndOnlyThat(t *testing.T) {
+	if !keychain.UnderGoTest() {
+		t.Fatal("this test binary is not known as one")
+	}
+	var calls atomic.Int32
+	kc := keychain.ForTestingTheGuard(failing(errors.New("test-never-asked"), &calls))
+	if err := kc.Set(bg, acct, "v"); !errors.Is(err, keychain.ErrUnavailable) {
+		t.Fatalf("%v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatal("the library was asked from a test binary")
+	}
+}

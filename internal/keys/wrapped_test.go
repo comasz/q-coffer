@@ -960,19 +960,6 @@ func TestAPlanThatIsStoppedStillTakesItsProbeBack(t *testing.T) {
 	}
 }
 
-func TestParseStorageReadsTheThreeWordsAndNothingElse(t *testing.T) {
-	for in, want := range map[string]Storage{"auto": StorageAuto, "keychain": StorageKeychain, "file": StorageFile} {
-		if got, err := ParseStorage(in); err != nil || got != want {
-			t.Errorf("%q: %v %v", in, got, err)
-		}
-	}
-	for _, in := range []string{"", "Auto", "files", "keychain ", "cloud"} {
-		if got, err := ParseStorage(in); err == nil || got != StorageFile {
-			t.Errorf("%q: %v %v", in, got, err)
-		}
-	}
-}
-
 func TestAFolderThatWrapsNeedsAKeychain(t *testing.T) {
 	for _, st := range []Storage{StorageAuto, StorageKeychain} {
 		if _, err := OpenDir(filepath.Join(t.TempDir(), "owner"), WithKeychain(nil, st)); err == nil {
@@ -1130,5 +1117,110 @@ func TestAWrappedFileLargerThanAnyCouldBeIsNotReadWhole(t *testing.T) {
 	}
 	if o, err := loadOwnerWith(d); err == nil || o != nil || !strings.Contains(err.Error(), "not the right size") {
 		t.Fatalf("%v %v", o, err)
+	}
+}
+
+// The entry is named by the file, and also by what the folder's own save made, so
+// that a file that is damaged a moment after it was written does not keep the
+// entry from going when the save is taken back.
+func TestTakingASaveBackRemovesItsEntryEvenWhenTheFileCannotBeRead(t *testing.T) {
+	for name, damage := range map[string]func(t *testing.T, path string){
+		"garbage": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("test-not-a-wrapped-file"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"empty": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"gone": func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, kc := newWrapped(t, StorageKeychain)
+			saveWrappedOwner(t, d)
+			damage(t, filepath.Join(d.Path(), OwnerWrappedFile))
+			if err := d.RemoveOwner(bg); err != nil {
+				t.Fatal(err)
+			}
+			if len(kc.Entries()) != 0 {
+				t.Fatalf("the entry was left: %v", kc.Accounts())
+			}
+			// It is forgotten once done: a second removal asks the keychain nothing.
+			calls := len(kc.Calls())
+			if err := d.RemoveOwner(bg); err != nil {
+				t.Fatal(err)
+			}
+			if len(kc.Calls()) != calls {
+				t.Fatalf("a second removal used the keychain: %v", kc.Calls()[calls:])
+			}
+		})
+	}
+}
+
+func TestAnEntryThatTheFileAndTheMemoryBothNameIsRemovedOnce(t *testing.T) {
+	d, kc := newWrapped(t, StorageKeychain)
+	saveWrappedOwner(t, d)
+	if err := d.RemoveOwner(bg); err != nil {
+		t.Fatal(err)
+	}
+	deletes := 0
+	for _, c := range kc.Calls() {
+		if strings.HasPrefix(c, "delete ") {
+			deletes++
+		}
+	}
+	if deletes != 1 {
+		t.Fatalf("the entry was deleted %d times: %v", deletes, kc.Calls())
+	}
+}
+
+func TestAFolderThatNeverSavedForgetsNothingAndRemovesNothing(t *testing.T) {
+	d, kc := newWrapped(t, StorageKeychain)
+	if err := d.RemoveOwner(bg); err != nil {
+		t.Fatal(err)
+	}
+	if len(kc.Calls()) != 0 {
+		t.Fatalf("the keychain was used: %v", kc.Calls())
+	}
+}
+
+func TestRemovingWrappedKeysWithNoKeychainSaysWhichEntryIsLeft(t *testing.T) {
+	d, kc := newWrapped(t, StorageKeychain)
+	saveWrappedOwner(t, d)
+	account, _ := onlyEntry(t, kc)
+	bare, err := OpenDir(d.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = bare.RemoveOwner(bg)
+	if err == nil || !strings.Contains(err.Error(), account) || !strings.Contains(err.Error(), "no keychain was given") {
+		t.Fatalf("%v", err)
+	}
+	if names := folderEntries(t, d); len(names) != 0 {
+		t.Fatalf("the file was left: %v", names)
+	}
+	if len(kc.Entries()) != 1 {
+		t.Fatal("the entry went without a keychain being asked")
+	}
+}
+
+func TestAnotherHandleOfTheFolderFindsTheEntryByTheFile(t *testing.T) {
+	d, kc := newWrapped(t, StorageKeychain)
+	saveWrappedOwner(t, d)
+	other, err := OpenDir(d.Path(), WithKeychain(kc, StorageKeychain)) // it remembers nothing
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.RemoveOwner(bg); err != nil {
+		t.Fatal(err)
+	}
+	if len(kc.Entries()) != 0 {
+		t.Fatalf("the entry was left: %v", kc.Accounts())
 	}
 }

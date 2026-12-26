@@ -3,11 +3,12 @@ package keychain
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"runtime"
 	"strconv"
-	"testing"
+	"sync/atomic"
 	"time"
 
 	dbus "github.com/godbus/dbus/v5"
@@ -55,6 +56,7 @@ type system struct {
 	// one and its real account. The tests of this package turn it off to try
 	// the adapter against a library that is a mock.
 	refuseInTests bool
+	underTest     func() bool
 }
 
 // System returns the keychain of this computer. Every call is given at most
@@ -65,9 +67,15 @@ func System(timeout time.Duration) Keychain {
 	return &system{
 		b: library{}, timeout: timeout, goos: runtime.GOOS,
 		getenv: os.Getenv, exists: exists, uid: os.Getuid(),
-		refuseInTests: true,
+		refuseInTests: true, underTest: underGoTest,
 	}
 }
+
+// underGoTest reports whether this is a test binary: `go test` registers its
+// "test." flags in every one it builds, and nothing else does. It is read from
+// the flags, and not from the testing package, so that the program does not
+// carry that package.
+func underGoTest() bool { return flag.Lookup("test.v") != nil }
 
 func exists(path string) bool {
 	_, err := os.Stat(path)
@@ -93,7 +101,7 @@ func noSessionBus(goos string, getenv func(string) string, exists func(string) b
 
 // refused says, before the library is called, that there is no keychain to ask.
 func (s *system) refused() error {
-	if s.refuseInTests && testing.Testing() {
+	if s.refuseInTests && s.underTest != nil && s.underTest() {
 		return fmt.Errorf("%w (a test never uses the real keychain)", ErrUnavailable)
 	}
 	if noSessionBus(s.goos, s.getenv, s.exists, s.uid) {
@@ -135,9 +143,13 @@ func classify(err error) error {
 
 // do runs one call to the library and gives up on it when the context ends or
 // the time is out. The call itself cannot be stopped: if the keychain is waiting
-// for the owner, it goes on waiting in the background, and what it finally says
-// is dropped.
-func (s *system) do(ctx context.Context, call func() (string, error)) (string, error) {
+// for the owner, it goes on waiting in the background. What it finally says is
+// dropped, but what it did is not: if it was given up on and then took effect,
+// undo (if there is one) is run to take it back, so that a call that was reported
+// as failed has not left an entry behind. Which of the two happened, the answer
+// being taken or the call being given up on, is settled once, by whoever comes
+// first.
+func (s *system) do(ctx context.Context, call func() (string, error), undo func()) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -151,15 +163,32 @@ func (s *system) do(ctx context.Context, call func() (string, error)) (string, e
 		value string
 		err   error
 	}
+	const (
+		running = iota
+		delivered
+		abandoned
+	)
+	var state atomic.Int32
 	got := make(chan answer, 1)
 	go func() {
 		v, err := call()
-		got <- answer{v, err}
+		if state.CompareAndSwap(running, delivered) {
+			got <- answer{v, err}
+			return
+		}
+		if err == nil && undo != nil {
+			undo()
+		}
 	}()
 	select {
 	case a := <-got:
 		return a.value, a.err
 	case <-ctx.Done():
+		if !state.CompareAndSwap(running, abandoned) {
+			// It finished at this very moment: its answer is taken.
+			a := <-got
+			return a.value, a.err
+		}
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", ErrTimeout
 		}
@@ -178,12 +207,15 @@ func (s *system) Get(ctx context.Context, account string) (string, error) {
 	return s.do(ctx, func() (string, error) {
 		v, err := s.b.get(Service, account)
 		return v, classify(err)
-	})
+	}, nil)
 }
 
 // Set implements [Keychain]. The library replaces an entry that is there, so the
 // entry is looked for first, in the same call, and an entry that is there is
-// left alone.
+// left alone. Looking and then writing is two steps, not one: two callers that
+// choose the same account at the same moment are not told apart. The accounts
+// q-coffer writes hold 128 random bits, so that does not happen. A call that is
+// given up on and then takes effect is taken back.
 func (s *system) Set(ctx context.Context, account, value string) error {
 	if err := CheckEntry(account, value, true); err != nil {
 		return err
@@ -199,7 +231,7 @@ func (s *system) Set(ctx context.Context, account, value string) error {
 			return "", classify(err)
 		}
 		return "", classify(s.b.set(Service, account, value))
-	})
+	}, func() { _ = s.b.del(Service, account) })
 	return err
 }
 
@@ -213,6 +245,6 @@ func (s *system) Delete(ctx context.Context, account string) error {
 	}
 	_, err := s.do(ctx, func() (string, error) {
 		return "", classify(s.b.del(Service, account))
-	})
+	}, nil)
 	return err
 }

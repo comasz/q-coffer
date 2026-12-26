@@ -416,3 +416,33 @@ func TestTheAdviceForAKeychainThatDidNotAnswerIsGivenOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestTheSettingForStorageIsReadInOnePlace(t *testing.T) {
+	for in, want := range map[string]keys.Storage{"auto": keys.StorageAuto, "keychain": keys.StorageKeychain, "file": keys.StorageFile} {
+		if got, err := storageFor(in); err != nil || got != want {
+			t.Errorf("%q: %v %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"", "Auto", "files", "keychain ", "cloud"} {
+		if got, err := storageFor(in); err == nil || got != keys.StorageFile {
+			t.Errorf("%q: %v %v", in, got, err)
+		}
+	}
+}
+
+func TestInitAndTheKeysCommandsLookInTheSameFolderForAVault(t *testing.T) {
+	kc := keychaintest.New()
+	useKeychain(t, kc)
+	f := newInitFiles(t, "")
+	// No --keys-dir: both name the folder next to the vault.
+	args := []string{"init", "--vault", f.vault, "--kit", f.kit, "--data-dir", f.data, "--config", f.config}
+	if code, out, errOut := setUpWith(t, f.kit, args, typed(t, f.kit, last(4))); code != 0 {
+		t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+	}
+	if !exists(filepath.Join(f.dir, "owner", keys.OwnerWrappedFile)) {
+		t.Fatal("init did not keep the keys in the folder next to the vault")
+	}
+	if code, out, errOut := runKeysCmd(t, "check", "--vault", f.vault); code != 0 {
+		t.Fatalf("keys check --vault: exit %d: %q %q", code, out, errOut)
+	}
+}

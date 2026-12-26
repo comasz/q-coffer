@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keychain"
@@ -195,20 +196,31 @@ func wipe(path string) {
 }
 
 // removeWrapped takes back the wrapped file and the keychain entry that holds
-// the key that wraps it, and touches nothing else.
+// the key that wraps it, and touches nothing else. The entry is named by the file
+// if it can be read, and by what this folder's own saves remember: a file that
+// was damaged after it was written must not keep the entry from going.
 func (d *Dir) removeWrapped(ctx context.Context) error {
 	var first error
-	var account string
+	accounts := d.forget()
 	if b, err := readPrivate(d.file(OwnerWrappedFile), maxWrappedFile(), 0); err == nil {
-		if id, _, err := parseWrapped(b); err == nil {
-			account = id.account()
+		if id, _, err := parseWrapped(b); err == nil && !slices.Contains(accounts, id.account()) {
+			accounts = append(accounts, id.account())
 		}
 		clear(b)
 	}
 	if err := os.Remove(d.file(OwnerWrappedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		first = fmt.Errorf("%s could not be removed: %w", d.file(OwnerWrappedFile), err)
 	}
-	if account != "" && d.keychain != nil {
+	if d.keychain == nil {
+		// Nothing here can ask the keychain, and the owner is told what is left.
+		for _, account := range accounts {
+			if first == nil {
+				first = fmt.Errorf("the entry %q in the keychain, which held the key that wrapped the owner's keys, could not be removed, because no keychain was given (it wraps nothing now, so remove it by hand)", account)
+			}
+		}
+		return first
+	}
+	for _, account := range accounts {
 		if err := d.keychain.Delete(ctx, account); err != nil && !errors.Is(err, keychain.ErrNotFound) && first == nil {
 			first = fmt.Errorf("the entry %q in the keychain, which held the key that wrapped the owner's keys, could not be removed (it wraps nothing now, so remove it by hand): %w", account, err)
 		}

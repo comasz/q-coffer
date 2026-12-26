@@ -80,9 +80,7 @@ func runInit(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 			return fail("%v", err)
 		}
 	}
-	if *keysDir == "" {
-		*keysDir = filepath.Join(filepath.Dir(*vault), "owner")
-	}
+	*keysDir = keysDirFor(*keysDir, *vault)
 	if *dataDir == "" {
 		*dataDir = filepath.Join(filepath.Dir(*vault), "server")
 	}

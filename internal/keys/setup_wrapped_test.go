@@ -3,6 +3,8 @@ package keys
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/comasz/q-coffer/internal/keychain/keychaintest"
@@ -174,5 +176,29 @@ func TestACheckForFreeFolderSeesWrappedKeys(t *testing.T) {
 	saveWrappedOwner(t, f.dir)
 	if err := f.where().CheckFree(context.Background()); !errors.Is(err, ErrKeysExist) {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestAWrappedSetupWhoseFileIsDamagedAtOnceStillTakesItsEntryBack(t *testing.T) {
+	f, kc := wrappedFixture(t, StorageKeychain)
+	old := syncFolder
+	t.Cleanup(func() { syncFolder = old })
+	damaged := false
+	syncFolder = func(dir string) error {
+		if !damaged { // right after the wrapped file is linked into place
+			damaged = true
+			if err := os.WriteFile(filepath.Join(dir, OwnerWrappedFile), []byte("test-not-a-wrapped-file"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		return old(dir)
+	}
+	s := confirmedSetup(t)
+	if err := s.Keep(context.Background(), f.where()); err == nil {
+		t.Fatal("a setup whose keys cannot be read back was kept")
+	}
+	f.requireNothingKept("a wrapped file that was damaged at once")
+	if len(kc.Entries()) != 0 {
+		t.Fatalf("the key that wrapped the owner's keys was left in the keychain: %v", kc.Accounts())
 	}
 }

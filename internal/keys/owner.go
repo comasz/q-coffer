@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
@@ -101,19 +102,6 @@ const (
 	StorageKeychain
 )
 
-// ParseStorage reads the setting keys.storage.
-func ParseStorage(s string) (Storage, error) {
-	switch s {
-	case "auto":
-		return StorageAuto, nil
-	case "keychain":
-		return StorageKeychain, nil
-	case "file":
-		return StorageFile, nil
-	}
-	return StorageFile, errors.New("the way to keep the owner's keys must be \"auto\", \"keychain\" or \"file\"")
-}
-
 // Protection says how the owner's keys in a folder are kept.
 type Protection uint8
 
@@ -151,6 +139,33 @@ type Dir struct {
 	path     string
 	storage  Storage
 	keychain keychain.Keychain
+
+	// made holds the accounts of the keychain entries this folder's own saves
+	// made, so that taking a save back removes its entry even when the file that
+	// names it cannot be read (it was damaged a moment after it was written).
+	mu   sync.Mutex
+	made map[string]struct{}
+}
+
+func (d *Dir) remember(account string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.made == nil {
+		d.made = map[string]struct{}{}
+	}
+	d.made[account] = struct{}{}
+}
+
+// forget returns the accounts that were remembered, and forgets them.
+func (d *Dir) forget() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([]string, 0, len(d.made))
+	for a := range d.made {
+		out = append(out, a)
+	}
+	d.made = nil
+	return out
 }
 
 // DirOption changes how a [Dir] is opened.
@@ -435,7 +450,11 @@ func (d *Dir) saveWrapped(ctx context.Context, o *Owner) (err error) {
 	if err != nil {
 		return err
 	}
-	return writeNew(d.file(OwnerWrappedFile), marshalWrapped(id, sealed))
+	if err := writeNew(d.file(OwnerWrappedFile), marshalWrapped(id, sealed)); err != nil {
+		return err
+	}
+	d.remember(account)
+	return nil
 }
 
 // givenUp reports whether a call to the keychain was stopped by the clock or by
