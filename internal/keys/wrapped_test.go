@@ -239,7 +239,7 @@ func TestOpeningNeedsTheEntryAndNeverMakesOrReplacesOne(t *testing.T) {
 	text, _ := other.Export()
 	kc.Put(account, string(text))
 	o, err = loadOwnerWith(d)
-	if err == nil || o != nil || errors.Is(err, ErrDeviceKeyMissing) || !strings.Contains(err.Error(), "replaced") {
+	if err == nil || o != nil || errors.Is(err, ErrDeviceKeyMissing) || !strings.Contains(err.Error(), "the entry was replaced") {
 		t.Fatalf("a replaced entry gave %v %v", o, err)
 	}
 	if kc.Entries()[account] != string(text) {
@@ -251,7 +251,7 @@ func TestOpeningNeedsTheEntryAndNeverMakesOrReplacesOne(t *testing.T) {
 	for _, bad := range []string{"test-not-a-key", "", " " + value, value + " ", strings.ToLower(value), "AGE-SECRET-KEY-1" + strings.Repeat("q", 58)} {
 		kc.Put(account, bad)
 		o, err = loadOwnerWith(d)
-		if err == nil || o != nil {
+		if err == nil || o != nil || !strings.Contains(err.Error(), "changed or damaged") {
 			t.Fatalf("an entry %q gave %v %v", bad, o, err)
 		}
 		if bad != "" && strings.Contains(err.Error(), strings.TrimSpace(bad)) {
@@ -355,6 +355,9 @@ func TestAnyChangeToTheWrappedFileIsRefusedAndNeverGivesKeys(t *testing.T) {
 	// Cut anywhere, and added to.
 	for n := 0; n < len(good); n += 7 {
 		refuse("a cut file", good[:n])
+	}
+	for n := 0; n <= wrappedHeaderSize+4; n++ { // every length around the header, 17 and 19 too
+		refuse("a file cut near its header", good[:n])
 	}
 	refuse("a cut file", good[:len(good)-1])
 	refuse("an added byte", append(bytes.Clone(good), 0))
@@ -606,6 +609,28 @@ func TestASaveThatFailsHalfWayLeavesNothingBehind(t *testing.T) {
 			}
 			return bg
 		}},
+		{name: "the call that kept the key gave up and took no effect", want: keychain.ErrTimeout, setup: func(_ *testing.T, _ *Dir, kc *keychaintest.Fake) context.Context {
+			kc.Fail(keychaintest.OpSet, keychain.ErrTimeout)
+			return bg
+		}},
+		{name: "the call that kept the key was stopped but took effect", want: context.Canceled, setup: func(_ *testing.T, _ *Dir, kc *keychaintest.Fake) context.Context {
+			kc.After = func(op keychaintest.Op, _ string) error {
+				if op == keychaintest.OpSet {
+					return context.Canceled
+				}
+				return nil
+			}
+			return bg
+		}},
+		{name: "the call that kept the key ran out of its own time but took effect", want: context.DeadlineExceeded, setup: func(_ *testing.T, _ *Dir, kc *keychaintest.Fake) context.Context {
+			kc.After = func(op keychaintest.Op, _ string) error {
+				if op == keychaintest.OpSet {
+					return context.DeadlineExceeded
+				}
+				return nil
+			}
+			return bg
+		}},
 		{name: "the owner stops the program just after the key was kept", want: context.Canceled, setup: func(_ *testing.T, _ *Dir, kc *keychaintest.Fake) context.Context {
 			ctx, cancel := context.WithCancel(bg)
 			kc.After = func(op keychaintest.Op, _ string) error {
@@ -646,6 +671,9 @@ func TestASaveThatFailsHalfWayLeavesNothingBehind(t *testing.T) {
 			if c.want != nil && !errors.Is(err, c.want) {
 				t.Fatalf("the cause is lost: %v", err)
 			}
+			if strings.Contains(err.Error(), "by hand") {
+				t.Fatalf("an entry is said to be left that is not: %v", err)
+			}
 			if len(kc.Entries()) != 0 {
 				t.Fatalf("the entry that was made was left: %v", kc.Accounts())
 			}
@@ -655,6 +683,7 @@ func TestASaveThatFailsHalfWayLeavesNothingBehind(t *testing.T) {
 			// The folder is usable afterwards.
 			kc.After = nil
 			kc.Fail(keychaintest.OpGet, nil)
+			kc.Fail(keychaintest.OpSet, nil)
 			old := linkNew
 			linkNew = os.Link
 			defer func() { linkNew = old }()
@@ -1036,5 +1065,70 @@ func TestInteropAgeToolOpensTheWrappedKeysWithTheKeychainsKey(t *testing.T) {
 	text, _ := o.Identity.Export()
 	if !bytes.Equal(out, append(append([]byte{}, seed...), text...)) {
 		t.Fatal("the age tool printed something else than the two keys")
+	}
+}
+
+func TestAKeychainThatRefusesIsNeverAskedToDeleteAnything(t *testing.T) {
+	// An entry that the keychain says is there already is not ours to remove, and
+	// one that was never made has nothing to remove.
+	for name, cause := range map[string]error{"locked": errors.New("test-keychain-is-locked"), "an entry that is there": keychain.ErrExists} {
+		d, kc := newWrapped(t, StorageKeychain)
+		kc.Fail(keychaintest.OpSet, cause)
+		if _, err := d.SaveOwner(bg, newOwner(t), madeAt); !errors.Is(err, cause) {
+			t.Fatalf("%s: %v", name, err)
+		}
+		calls := kc.Calls()
+		if len(calls) != 1 || !strings.HasPrefix(calls[0], "set ") {
+			t.Fatalf("%s: calls %v", name, calls)
+		}
+	}
+}
+
+func TestAWrappedFileSealedToMoreThanTheKeyIsRefused(t *testing.T) {
+	d, kc := newWrapped(t, StorageKeychain)
+	saveWrappedOwner(t, d)
+	account, value := onlyEntry(t, kc)
+	device, err := crypto.ParseIdentity([]byte(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Destroy()
+	other, err := crypto.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Destroy()
+	owner, err := loadOwnerWith(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Destroy()
+	bundle, _ := marshalBundle(owner)
+	sealed, err := crypto.Seal(bundle, []crypto.Recipient{device.Recipient(), other.Recipient()}, crypto.Limits{MaxPlaintext: bundleSize, MaxRecipients: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id keyID
+	copy(id[:], strings.TrimPrefix(account, "owner-keys-"))
+	b, _ := hex.DecodeString(strings.TrimPrefix(account, "owner-keys-"))
+	copy(id[:], b)
+	if err := os.WriteFile(filepath.Join(d.Path(), OwnerWrappedFile), marshalWrapped(id, sealed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := loadOwnerWith(d); err == nil || o != nil {
+		t.Fatalf("a file that another key opens too was taken: %v", err)
+	}
+}
+
+func TestAWrappedFileLargerThanAnyCouldBeIsNotReadWhole(t *testing.T) {
+	d, _ := newWrapped(t, StorageKeychain)
+	saveWrappedOwner(t, d)
+	path := filepath.Join(d.Path(), OwnerWrappedFile)
+	big := append(readFile(t, path), make([]byte, maxWrappedFile())...)
+	if err := os.WriteFile(path, big, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if o, err := loadOwnerWith(d); err == nil || o != nil || !strings.Contains(err.Error(), "not the right size") {
+		t.Fatalf("%v %v", o, err)
 	}
 }

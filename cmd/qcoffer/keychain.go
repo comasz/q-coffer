@@ -30,14 +30,12 @@ func openKeysDir(path string, cfg settings.Settings) (*keys.Dir, error) {
 // openExistingKeysDir is openKeysDir for a command that only looks at keys: a
 // folder that is not there is an error, and is not made.
 func openExistingKeysDir(path string, cfg settings.Settings) (*keys.Dir, error) {
-	info, err := os.Stat(path) //nolint:gosec // the folder the owner named on the command line
-	switch {
+	// A path that is not a folder is refused by the folder itself, in the same words.
+	switch _, err := os.Stat(path); { //nolint:gosec // the folder the owner named on the command line
 	case errors.Is(err, os.ErrNotExist):
 		return nil, fmt.Errorf("there is no folder %s: it holds no owner keys", path)
 	case err != nil:
 		return nil, fmt.Errorf("%s could not be looked at: %w", path, err)
-	case !info.IsDir():
-		return nil, fmt.Errorf("%s is not a folder", path)
 	}
 	return openKeysDir(path, cfg)
 }
@@ -51,14 +49,11 @@ func keysDirFor(keysDir, vault string) string {
 	return filepath.Join(filepath.Dir(vault), "owner")
 }
 
-// keychainAdvice says in plain words what to do about the errors of a keychain
-// that the owner can do something about. It is empty for any other error.
+// keychainAdvice says in plain words what to do about a keychain that did not
+// answer, which the owner can do something about. It is empty for any other error.
 func keychainAdvice(err error) string {
-	switch {
-	case errors.Is(err, keychain.ErrTimeout):
+	if errors.Is(err, keychain.ErrTimeout) {
 		return "The keychain may be waiting for you: unlock it, or allow q-coffer when it asks, and run the command again."
-	case errors.Is(err, keychain.ErrUnavailable):
-		return "This computer has no keychain that q-coffer can use."
 	}
 	return ""
 }

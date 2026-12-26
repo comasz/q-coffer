@@ -298,3 +298,24 @@ func TestAccountsAndValuesAreCheckedByTheirOwnRules(t *testing.T) {
 		}
 	}
 }
+
+func TestACallWithAnEndedContextIsNeverMadeToTheLibrary(t *testing.T) {
+	var calls atomic.Int32
+	kc := keychain.NewFor(failing(errors.New("test-never-asked"), &calls), time.Minute, desktop)
+	done, cancel := context.WithCancel(bg)
+	cancel()
+	if err := kc.Set(done, acct, "v"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Set: %v", err)
+	}
+	if _, err := kc.Get(done, acct); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Get: %v", err)
+	}
+	if err := kc.Delete(done, acct); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Delete: %v", err)
+	}
+	// A call that was never started cannot land a moment later.
+	time.Sleep(50 * time.Millisecond)
+	if calls.Load() != 0 {
+		t.Fatalf("the library was called %d times for a context that had ended", calls.Load())
+	}
+}

@@ -138,7 +138,7 @@ func TestInitWhereTheKeychainGivesUpSaysToUnlockIt(t *testing.T) {
 	useKeychain(t, kc)
 	f := newInitFiles(t, "")
 	code, out, errOut := setUp(t, f, last(4))
-	if code != 1 || !strings.Contains(errOut, "waiting for you") {
+	if code != 1 || !strings.Contains(errOut, "allow q-coffer when it asks") {
 		t.Fatalf("exit %d: %q %q", code, out, errOut)
 	}
 	notAskedToPrint(t, "a keychain that gives up", out)
@@ -291,7 +291,7 @@ func TestKeysProtectWithNoKeychainOrALockedOneLeavesTheKeysAlone(t *testing.T) {
 	kc := keychaintest.New()
 	kc.Fail(keychaintest.OpSet, keychain.ErrTimeout)
 	useKeychain(t, kc)
-	if _, _, errOut := runKeysCmd(t, "protect", "--keys-dir", f.keys, "--config", cfg); !strings.Contains(errOut, "waiting for you") {
+	if _, _, errOut := runKeysCmd(t, "protect", "--keys-dir", f.keys, "--config", cfg); !strings.Contains(errOut, "allow q-coffer when it asks") {
 		t.Errorf("a keychain that gave up gives no advice:\n%s", errOut)
 	}
 }
@@ -306,7 +306,7 @@ func TestKeysCheckSaysWhyTheKeysDoNotOpen(t *testing.T) {
 	// The keychain gives up.
 	kc.Fail(keychaintest.OpGet, keychain.ErrTimeout)
 	code, out, errOut := runKeysCmd(t, "check", "--keys-dir", f.keys)
-	if code != 1 || out != "" || !strings.Contains(errOut, "waiting for you") {
+	if code != 1 || out != "" || !strings.Contains(errOut, "allow q-coffer when it asks") {
 		t.Fatalf("exit %d: %q %q", code, out, errOut)
 	}
 	kc.Fail(keychaintest.OpGet, nil)
@@ -384,5 +384,35 @@ func TestTheKeysCommandIsInTheHelp(t *testing.T) {
 	var out bytes.Buffer
 	if code := run([]string{"help"}, &out, io.Discard); code != 0 || !strings.Contains(out.String(), "keys ") {
 		t.Fatalf("exit %d: %q", code, out.String())
+	}
+}
+
+func TestAFolderNamedBeatsTheFolderBesideTheVault(t *testing.T) {
+	kc := keychaintest.New()
+	useKeychain(t, kc)
+	f := newInitFiles(t, "")
+	if code, out, errOut := setUp(t, f, last(4)); code != 0 {
+		t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+	}
+	// A vault whose own folder holds no keys, and the folder that does.
+	elsewhere := filepath.Join(t.TempDir(), "vault.db")
+	if code, out, errOut := runKeysCmd(t, "check", "--keys-dir", f.keys, "--vault", elsewhere); code != 0 {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+	// And the other way round: the vault alone names the folder next to it.
+	if code, _, errOut := runKeysCmd(t, "check", "--vault", elsewhere); code != 1 || !strings.Contains(errOut, "there is no folder") {
+		t.Fatalf("exit %d: %q", code, errOut)
+	}
+}
+
+func TestTheAdviceForAKeychainThatDidNotAnswerIsGivenOnce(t *testing.T) {
+	err := keychain.ErrTimeout
+	if a := keychainAdvice(err); !strings.Contains(a, "allow q-coffer when it asks") {
+		t.Fatalf("%q", a)
+	}
+	for _, other := range []error{keychain.ErrUnavailable, errors.New("test-other"), nil} {
+		if a := keychainAdvice(other); a != "" {
+			t.Errorf("advice %q for %v", a, other)
+		}
 	}
 }

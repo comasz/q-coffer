@@ -118,8 +118,6 @@ func checkKeys(ctx context.Context, dir *keys.Dir, path string, stdout io.Writer
 func protectKeys(ctx context.Context, dir *keys.Dir, path string, stdout io.Writer, fail func(string, ...any) int) int {
 	moved, err := dir.Protect(ctx)
 	switch {
-	case errors.Is(err, keys.ErrNoOwnerKeys):
-		return fail("%s holds no owner keys", path)
 	case err != nil:
 		if a := keychainAdvice(err); a != "" {
 			return fail("%v. %s", err, a)

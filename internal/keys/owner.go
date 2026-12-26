@@ -80,7 +80,7 @@ var (
 	ErrNoKeychain = errors.New("the owner's keys in this folder are wrapped with a key in this computer's keychain, and no keychain was given to open them with")
 	// ErrDeviceKeyMissing means the keychain does not have the key that wraps the
 	// owner's keys. It is not made again: a new key would not open the old file.
-	ErrDeviceKeyMissing = errors.New("the key that wraps the owner's keys is not in this computer's keychain. It was removed or the keychain was reset, or this folder was copied here from another computer, and without it the keys in this folder cannot be opened. Restore the keychain from a backup of this computer, or use the recovery kit to open an export and start a new vault")
+	ErrDeviceKeyMissing = errors.New("the key that wraps the owner's keys is not in this computer's keychain. It was removed or the keychain was reset, or this folder was copied here from another computer, and without it the keys in this folder cannot be opened. Restore the keychain from a backup of this computer. The recovery kit still opens every secret in this vault, and a new vault can be started")
 	// ErrBothKinds means the folder holds the keys twice, wrapped and in plain
 	// files.
 	ErrBothKinds = errors.New("this folder holds the owner's keys twice, wrapped with the keychain and in plain files, which is what moving the plain files under the keychain leaves when it stops half way: run \"qcoffer keys protect\" to finish it. Nothing is used or removed until then")
@@ -391,6 +391,8 @@ func (d *Dir) saveWrapped(ctx context.Context, o *Owner) (err error) {
 	defer clear(text)
 	account := id.account()
 
+	// The keychain takes a string, and a Go string cannot be erased: the key that
+	// wraps the owner's keys is wiped here wherever it can be, and no further.
 	setErr := d.keychain.Set(ctx, account, string(text))
 	if setErr != nil && !givenUp(setErr) {
 		// The keychain said no, or that the entry is there (which is not ours to
