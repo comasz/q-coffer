@@ -27,7 +27,7 @@ An identity is a key pair. Private keys never leave the device they were made on
 
 | Identity | Made on | Keys | Private key kept in |
 | --- | --- | --- | --- |
-| **Owner** | First owner device, during setup | age hybrid identity (decrypt) and ML-DSA-65 (sign grants and secret versions) | Wrapped by a device key: the OS keychain on desktops, or a key derived from a passkey (WebAuthn PRF) in the browser. Today, two files with mode 0600 in a folder with mode 0700, and no wrapping: the keychain is not built yet. |
+| **Owner** | First owner device, during setup | age hybrid identity (decrypt) and ML-DSA-65 (sign grants and secret versions) | Wrapped by a device key: one file sealed to a key that only the OS keychain holds (see [Wrapped owner keys](#wrapped-owner-keys)). In the browser, a key derived from a passkey (WebAuthn PRF), which is not built yet. On a computer with no keychain, two files with mode 0600 in a folder with mode 0700, protected by their mode alone. |
 | **Recovery** | During setup | age hybrid identity | Only on the printed recovery kit (text and QR code, see [the app spec](04-app-spec.md#the-recovery-kit)). The vault keeps only the public recipient. |
 | **Agent** | The agent's machine, at pairing | age hybrid identity and ML-DSA-65 | The OS keychain, or a file readable only by the user (mode 0600) where no keychain exists |
 | **Break glass** | During setup | age hybrid identity, split into shares | Never whole. See below. |
@@ -45,6 +45,31 @@ Public keys (recipients) and private keys (identities) are written in the standa
 q-coffer reads only these two forms. It refuses every other kind of key and says why: classic X25519 keys (`age1…`, `AGE-SECRET-KEY-1…`) are not quantum-safe, and SSH, plugin and hardware-token keys are not supported. A key must be in exactly its canonical form, with no spaces, no changed letter case and no extra text. No error message repeats the text that was read, because it may be a private key, and a private key never turns into text by accident: printing, logging or encoding an identity gives a short placeholder or an error.
 
 A recipient whose X25519 half is a point of small order is well-formed, but encrypting to it fails, so the hybrid can never quietly be as weak as ML-KEM alone.
+
+### Wrapped owner keys
+
+The owner's two private keys are kept in a private folder on the owner's device, in one of two forms. Which one is the owner's setting `keys.storage` (see [the app spec](04-app-spec.md#where-the-owners-keys-are-kept)).
+
+**Wrapped** (a keychain): one file, `owner-keys.wrapped`, with mode 0600.
+
+| Bytes | Holds |
+| --- | --- |
+| 0 | the format of the file, 1 |
+| 1 | what protects it, 1: a key in the operating system's keychain |
+| 2 to 17 | the id of that key, 16 random bytes |
+| 18 to the end | a sealed message ([Sealed messages](#sealed-messages)) to one recipient, the device key, of 111 bytes: the owner's signing key (34 bytes, as `Export` writes it) and then the owner's identity as text (77 bytes), with nothing between them |
+
+The **device key** is an age hybrid identity made for this vault on this device, at the moment the owner's keys are kept. It is kept in the operating system's keychain (the macOS Keychain, the Secret Service on Linux, the Windows Credential Manager) under the service `q-coffer` and the account `owner-keys-` followed by the id in hex, and nowhere else: not in a file, and its public half is not stored at all. So somebody who has only the folder, from a backup or a synced folder or a copied disk, cannot open the file, and cannot make another file that this one could be swapped for, because they do not know what to seal to. The seal is the ordinary [`Seal`](#sealed-messages) under fixed limits (111 bytes, one recipient) that are facts about the format and not settings, so nothing in the settings can make a wrapped file unreadable.
+
+**Plain** (no keychain on this computer, or the owner chose it): `owner-identity.key`, an age identity file, and `owner-signing.key`, the 34-byte signing key, each with mode 0600. They are protected by their mode and by nothing else.
+
+A folder holds one form or the other. A folder that holds both is refused by every reader until the move that left it so is run again (`qcoffer keys protect`), because nothing can say which is the owner's.
+
+**How the keys are kept.** The device key goes to the keychain first, under a name that no entry has: an entry is never replaced, because replacing the key that wraps the owner's keys would lock them away for good. It is read back, and must be what was given, before anything is sealed to it. Then the file is written whole or not at all. If anything fails after the keychain took the key, the entry is removed again, also when the owner stops the program. **How they are opened.** The file is read, the keychain is asked for the entry its id names, and the sealed part is opened with it. Opening never writes to the keychain, never makes an entry and never replaces one. An entry that is missing, an entry that holds another key, an entry that is not a key, and a file that was changed in any bit are told apart and refused, and nothing is repaired or made again: a new key would not open the old file.
+
+**What opens it without q-coffer.** Take the file's first 18 bytes and the sealed message's own two header bytes off (the age tool refuses them), and `age -d -i DEVICEKEY` prints the two keys, for somebody who has both the folder and the keychain. The tests do exactly this with the age tool.
+
+**What the keychain does not do.** It keeps the key away from a copy of the folder. It does not keep it from a program that runs as the same user while the keychain is unlocked, which can ask for the key as q-coffer does; how much it has to do to ask depends on the system, and it should be assumed to be nothing. On Linux the Secret Service hands the key over D-Bus in the plain session mode the library uses, on the local connection only; q-coffer adds no encryption of its own to that hand-over and says nothing more of it than this.
 
 ## What is encrypted to whom
 

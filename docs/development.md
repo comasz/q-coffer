@@ -42,7 +42,8 @@ These restate [SECURITY_MODEL.md](../SECURITY_MODEL.md) for people writing code.
 | --- | --- |
 | `cmd/qcoffer` | The single binary: vault, CLI and agent helper |
 | `internal/crypto` | The only package that touches cryptography: seal, open, sign, verify, split, combine, identities |
-| `internal/keys` | Making and storing identities: the owner's key files (the OS keychain and wrapping are not built yet), the recovery kit, the setup of a new vault |
+| `internal/keys` | Making and storing identities: the owner's keys, wrapped with a key in the OS keychain or in plain files, the recovery kit, the setup of a new vault |
+| `internal/keychain` | The OS keychain behind a small interface (the library that talks to it is named here only); `keychaintest` has one in memory for tests |
 | `internal/store` | SQLite storage of ciphertext, public keys and signed records |
 | `internal/vault` | Items, versions, grants and their rules |
 | `internal/audit` | The hash-chained, signed audit log |
