@@ -1,0 +1,313 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/keys"
+	"github.com/comasz/q-coffer/internal/secrets"
+	"github.com/comasz/q-coffer/internal/settings"
+	"github.com/comasz/q-coffer/internal/store"
+)
+
+var addUsage = `Usage:
+  qcoffer add NAME --vault FILE [--note TEXT] [--exact] [--keys-dir DIR] [--config FILE]
+
+Adds a secret to the vault. The value is read from the standard input, never from
+the command line, where other programs on this computer could read it and your
+shell would keep it:
+
+  qcoffer add GITHUB_TOKEN --vault vault.db < token.txt
+  read -rs v && printf %s "$v" | qcoffer add GITHUB_TOKEN --vault vault.db
+
+The value, its name and the note are sealed on this computer to your owner key
+and your recovery key, and signed with your owner key, before the vault gets
+them. The vault never sees any of them.
+
+  NAME           what you call the secret: 1 to 128 bytes of text, with no control
+                 characters and no space at either end. A name that is used is refused
+  --note TEXT    a note for yourself, sealed like the value
+  --exact        keep the value exactly as given. Without it, one line end at the
+                 very end (as "echo" and most editors add) is taken off
+  --vault FILE   the vault
+  --keys-dir DIR the folder of your owner keys (default: "owner" next to the vault)
+  --config FILE  a settings file (the defaults are used without one)
+
+The value may be at most limits.max_secret_bytes bytes.
+`
+
+const listUsage = `Usage:
+  qcoffer ls --vault FILE [--keys-dir DIR] [--config FILE]
+
+Lists your secrets by name, with the number of their newest version and when it
+was made. It opens the sealed names with your owner key and checks your signature
+on every secret, so it shows only what you wrote. A secret that does not check
+out is listed as a problem, and the command ends with an error. No value is shown.
+
+  --vault FILE   the vault
+  --keys-dir DIR the folder of your owner keys (default: "owner" next to the vault)
+  --config FILE  a settings file (the defaults are used without one)
+`
+
+// itemLimits are the limits that the settings put on what one secret holds.
+func itemLimits(cfg settings.Settings) store.ItemLimits {
+	return store.ItemLimits{
+		Value:    crypto.Limits{MaxPlaintext: cfg.Limits.MaxSecretBytes, MaxRecipients: cfg.Limits.MaxRecipients},
+		Metadata: crypto.Limits{MaxPlaintext: cfg.Limits.MaxMetadataBytes, MaxRecipients: cfg.Limits.MaxRecipients},
+	}
+}
+
+// parseInterleaved parses flags that may come before, between and after the
+// words that are not flags, and returns those words. A "--" ends the flags.
+func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
+	var words []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return words, nil
+		}
+		if consumed := len(args) - len(rest); consumed > 0 && args[consumed-1] == "--" {
+			return append(words, rest...), nil
+		}
+		words = append(words, rest[0])
+		args = rest[1:]
+	}
+}
+
+// ownerSession opens the vault and the owner's keys the way every command that
+// works with secrets does, and makes a session of them. The vault must be there
+// already (opening one that is not would make an empty file), and the keys come
+// from this computer's folder. The returned function closes both.
+func ownerSession(ctx context.Context, vault, keysDir string, cfg settings.Settings) (*secrets.Session, func(), error) {
+	if info, err := os.Stat(vault); err != nil || !info.Mode().IsRegular() { //nolint:gosec // the vault the owner named on the command line
+		return nil, nil, fmt.Errorf("there is no vault at %s: set one up with \"qcoffer init\"", vault)
+	}
+	path := keysDirFor(keysDir, vault)
+	dir, err := openExistingKeysDir(path, cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	owner, err := dir.LoadOwner(ctx)
+	if err != nil {
+		if a := keychainAdvice(err); a != "" {
+			return nil, nil, fmt.Errorf("%w. %s", err, a)
+		}
+		return nil, nil, fmt.Errorf("the owner keys in %s do not open: %w", path, err)
+	}
+	st, err := store.Open(ctx, vault, store.Options{BusyTimeout: cfg.Store.BusyTimeout.D()})
+	if err != nil {
+		owner.Destroy()
+		return nil, nil, err
+	}
+	closeAll := func() {
+		_ = st.Close()
+		owner.Destroy()
+	}
+	sess, err := secrets.NewSession(st, owner, itemLimits(cfg))
+	if err != nil {
+		closeAll()
+		return nil, nil, err
+	}
+	return sess, closeAll, nil
+}
+
+// vaultAdvice adds what to do about the two errors that mean the vault cannot be
+// trusted with a secret.
+func vaultAdvice(err error, vault string) string {
+	if errors.Is(err, secrets.ErrWrongVault) || errors.Is(err, secrets.ErrRecoveryKey) {
+		return fmt.Sprintf("\nRun \"qcoffer keys check --vault %s\" to see what is wrong.", vault)
+	}
+	return ""
+}
+
+// sealedTo says who a secret is sealed to, with the recovery key's fingerprint,
+// which is the one on the recovery kit.
+func sealedTo(r crypto.Recipient) string {
+	return "owner, recovery " + keys.ShortFingerprint(r.Fingerprint()) + " (the recovery key on your kit)"
+}
+
+// readValue reads a secret's value from the input, at most max bytes. The input
+// is read once into one buffer that is the size of the limit, so that no copy of
+// a secret is left behind by a buffer that grew. A line end at the very end is
+// taken off unless exact is set.
+func readValue(in io.Reader, max int, exact bool) ([]byte, error) {
+	if f, ok := in.(*os.File); ok {
+		if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+			return nil, errors.New("the value is read from the standard input, which is a terminal here, where what you type would show on the screen. Pipe it in, or read it from a file: qcoffer add NAME < file")
+		}
+	}
+	buf := make([]byte, max+1)
+	n, err := io.ReadFull(in, buf)
+	switch {
+	case err == nil: // the buffer is full: more than the limit
+		clear(buf)
+		return nil, fmt.Errorf("the value is larger than limits.max_secret_bytes (%d bytes), so nothing was added", max)
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+	default:
+		clear(buf)
+		return nil, fmt.Errorf("the value could not be read: %w", err)
+	}
+	value := buf[:n]
+	if !exact {
+		switch {
+		case len(value) >= 2 && value[len(value)-2] == '\r' && value[len(value)-1] == '\n':
+			clear(value[len(value)-2:])
+			value = value[:len(value)-2]
+		case len(value) >= 1 && value[len(value)-1] == '\n':
+			clear(value[len(value)-1:])
+			value = value[:len(value)-1]
+		}
+	}
+	if len(value) == 0 {
+		return nil, secrets.ErrNoValue
+	}
+	return value, nil
+}
+
+// runAdd runs "qcoffer add". It returns 0 when the secret was kept, 1 when it was
+// not, and 2 for a mistake in the command line.
+func runAdd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("qcoffer add", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprint(stderr, addUsage) }
+	vault := fs.String("vault", "", "")
+	keysDir := fs.String("keys-dir", "", "")
+	configFile := fs.String("config", "", "")
+	note := fs.String("note", "", "")
+	exact := fs.Bool("exact", false, "")
+	words, err := parseInterleaved(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(words) != 1 || *vault == "" {
+		_, _ = fmt.Fprintln(stderr, "qcoffer add: give the name of the secret and the vault. The value is read from the standard input, never from the command line")
+		fs.Usage()
+		return 2
+	}
+	name := words[0]
+	fail := func(format string, a ...any) int {
+		_, _ = fmt.Fprintf(stderr, "qcoffer add: "+format+"\n", a...)
+		return 1
+	}
+	cfg := settings.Default()
+	if *configFile != "" {
+		if cfg, err = settings.Load(*configFile); err != nil {
+			return fail("%v", err)
+		}
+	}
+	// The name and the note are checked before the value is read and before any
+	// key is opened, so that a mistake is found at once.
+	if err := (secrets.Meta{Name: name, Note: *note}).Validate(); err != nil {
+		return fail("%v", err)
+	}
+	value, err := readValue(stdin, cfg.Limits.MaxSecretBytes, *exact)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer clear(value)
+
+	sess, closeAll, err := ownerSession(ctx, *vault, *keysDir, cfg)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer closeAll()
+	added, err := sess.Add(ctx, name, *note, value)
+	if err != nil {
+		return fail("%v%s", err, vaultAdvice(err, *vault))
+	}
+	_, _ = fmt.Fprintf(stdout, "Added %s.\n", name)
+	_, _ = fmt.Fprintf(stdout, "  Item:       %s\n", added.ID)
+	_, _ = fmt.Fprintf(stdout, "  Sealed to:  %s\n", sealedTo(added.Recovery))
+	_, _ = fmt.Fprintln(stdout, "              The vault holds only sealed bytes: it never saw the value, the name or the note.")
+	return 0
+}
+
+// runList runs "qcoffer ls". It returns 0 when every secret was read, 1 when the
+// vault could not be read or holds something that does not check out, and 2 for a
+// mistake in the command line.
+func runList(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("qcoffer ls", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprint(stderr, listUsage) }
+	vault := fs.String("vault", "", "")
+	keysDir := fs.String("keys-dir", "", "")
+	configFile := fs.String("config", "", "")
+	words, err := parseInterleaved(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(words) != 0 || *vault == "" {
+		_, _ = fmt.Fprintln(stderr, "qcoffer ls: give the vault")
+		fs.Usage()
+		return 2
+	}
+	fail := func(format string, a ...any) int {
+		_, _ = fmt.Fprintf(stderr, "qcoffer ls: "+format+"\n", a...)
+		return 1
+	}
+	cfg := settings.Default()
+	if *configFile != "" {
+		if cfg, err = settings.Load(*configFile); err != nil {
+			return fail("%v", err)
+		}
+	}
+	sess, closeAll, err := ownerSession(ctx, *vault, *keysDir, cfg)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer closeAll()
+	list, err := sess.List(ctx)
+	if err != nil {
+		return fail("%v%s", err, vaultAdvice(err, *vault))
+	}
+	code := 0
+	// The recovery key is said to be the one that was signed, so the owner can
+	// compare it with the kit. A vault where it is not is an alarm, and the
+	// secrets are still listed.
+	if to, err := sess.Recipients(ctx); err != nil {
+		_, _ = fmt.Fprintf(stderr, "qcoffer ls: new secrets could not be sealed to this vault's recovery key: %v%s\n", err, vaultAdvice(err, *vault))
+		code = 1
+	} else {
+		_, _ = fmt.Fprintf(stdout, "New secrets are sealed to: %s\n\n", sealedTo(to.Recovery))
+	}
+	if len(list.Entries) == 0 && len(list.Problems) == 0 {
+		_, _ = fmt.Fprintf(stdout, "There are no secrets in this vault yet. Add one with: qcoffer add NAME --vault %s\n", *vault)
+		return code
+	}
+	if len(list.Entries) > 0 {
+		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(tw, "NAME\tVERSION\tCHANGED\tITEM")
+		for _, e := range list.Entries {
+			_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", e.Name, e.Version, e.Changed.UTC().Format("2006-01-02 15:04"), shortID(e.ID))
+		}
+		_ = tw.Flush()
+	}
+	if len(list.Problems) > 0 {
+		_, _ = fmt.Fprintf(stderr, "\nqcoffer ls: %d secret(s) in this vault could not be read as yours. Do not trust them, and look into how the vault file was changed:\n", len(list.Problems))
+		for _, p := range list.Problems {
+			_, _ = fmt.Fprintf(stderr, "  item %s: %v\n", p.ID, p.Err)
+		}
+		code = 1
+	}
+	return code
+}
+
+// shortID is the first 8 characters of an item's id, enough to tell items apart
+// in a list.
+func shortID(id store.ID) string { return strings.ToLower(id.String())[:8] }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keys"
+	"github.com/comasz/q-coffer/internal/secrets"
 	"github.com/comasz/q-coffer/internal/settings"
 	"github.com/comasz/q-coffer/internal/store"
 )
@@ -147,12 +148,11 @@ func checkVaultKeys(ctx context.Context, owner *keys.Owner, vault string, cfg se
 	defer st.Close() //nolint:errcheck // nothing was written
 	const warning = "Do not add secrets to this vault until this is explained: anyone who can write the vault file may have put a key of their own in its place."
 
-	mine, err := st.PublicKeys(ctx, store.KeyOwner)
-	if err != nil {
-		return fail("%v", err)
-	}
-	if len(mine) != 1 || mine[0].Signing != owner.VerifyingKey() || mine[0].Recipient != owner.Recipient() {
+	switch err := secrets.CheckOwner(ctx, st, owner); {
+	case errors.Is(err, secrets.ErrWrongVault):
 		return fail("the owner key in %s is not the one in your keys folder, so this is not the vault these keys belong to", vault)
+	case err != nil:
+		return fail("%v", err)
 	}
 	_, _ = fmt.Fprintf(stdout, "The vault %s holds these keys, each signed by your owner key:\n", vault)
 	for _, row := range []struct {
