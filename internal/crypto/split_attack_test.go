@@ -241,7 +241,14 @@ func TestValuesFromAnotherSplitUnderAGoodHeader(t *testing.T) {
 	secret := []byte(fakeSecret)
 	shares := mustSplit(t, secret, 2, 3)
 	stranger := mustSplit(t, secret, 2, 3)
-	spliced := forgeShare(t, shares[2], func(b []byte) { copy(b[shareHeaderLen:], bodyOf(t, stranger[2])) })
+	// Only the values come from the other split. The share keeps its own x
+	// coordinate: a share's x is chosen at random, so one taken from another split
+	// is, one time in about fifty, the x of a share that is already in the set, and
+	// Combine then (rightly) says that a share was given twice instead.
+	strangerBody := bodyOf(t, stranger[2])
+	spliced := forgeShare(t, shares[2], func(b []byte) {
+		copy(b[shareHeaderLen:len(b)-1], strangerBody[:len(strangerBody)-1])
+	})
 
 	if _, err := Combine([]*Share{shares[0], spliced}); err != nil {
 		t.Fatalf("with none to spare the splice is not noticeable, and the answer is wrong: %v", err)
