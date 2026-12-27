@@ -124,6 +124,10 @@ var (
 	// has no item id, its version number is below 1 or its time is before 1970.
 	ErrBadItemRecord = errors.New("this item version is not complete: it needs an item id, a version number from 1 and a time; if it was read from storage, the stored record is damaged")
 
+	// ErrBadRecipientRecord means a recipient record is not complete: it names no
+	// role or one that does not exist, no key entry, a serial below 1, or no key.
+	ErrBadRecipientRecord = errors.New("this record of a recovery or break-glass key is not complete: it needs a role, a key entry, a serial from 1 and the key; if it was read from storage, the stored record is damaged")
+
 	// ErrBadGrant means a grant is not complete or not well formed: it names no
 	// item or agent, has a serial below 1, has an expiry that is not after the
 	// time it was issued (or an expiry together with "no expiry"), or lists a
