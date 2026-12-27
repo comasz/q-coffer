@@ -132,23 +132,19 @@ type Added struct {
 //
 // Before anything is sealed the vault is checked to be the owner's
 // ([ErrWrongVault]), the recovery key is taken through the owner's signed record
-// ([ErrRecoveryKey]), the name and the note are checked ([ErrBadName],
-// [ErrBadNote]), and every secret already there is read to see that the name is
-// not used ([ErrNameUsed]); a vault with one that cannot be read refuses
-// ([ErrVaultUnreadable]). An empty value is [ErrNoValue]. A value or a note that
+// ([ErrRecoveryKey]), and every secret already there is read to see that the name
+// is not used ([ErrNameUsed]); a vault with one that cannot be read refuses
+// ([ErrVaultUnreadable]). An empty value is [ErrNoValue], and a name or a note
+// that cannot be kept is [ErrBadName] or [ErrBadNote]. A value or a note that
 // does not fit the limits is [crypto.ErrTooLarge]. What was sealed is opened once
 // more before it is sent, and a message that does not open is [ErrNotSealedRight].
 //
 // Add does not change value and does not keep it; the caller erases it.
 func (s *Session) Add(ctx context.Context, name, note string, value []byte) (Added, error) {
-	meta := Meta{Name: name, Note: note}
-	if err := meta.Validate(); err != nil {
-		return Added{}, err
-	}
 	if len(value) == 0 {
 		return Added{}, ErrNoValue
 	}
-	plainMeta, err := meta.encode()
+	plainMeta, err := Meta{Name: name, Note: note}.encode()
 	if err != nil {
 		return Added{}, err
 	}
@@ -210,11 +206,8 @@ func (s *Session) sealChecked(plaintext []byte, to []crypto.Recipient, lim crypt
 		return nil, err
 	}
 	back, err := crypto.Open(sealed, s.owner.Identity, lim)
-	if err != nil {
-		return nil, ErrNotSealedRight
-	}
 	defer clear(back)
-	if !bytes.Equal(back, plaintext) {
+	if err != nil || !bytes.Equal(back, plaintext) {
 		return nil, ErrNotSealedRight
 	}
 	return sealed, nil

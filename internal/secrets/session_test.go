@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keys"
@@ -215,23 +216,32 @@ func TestAVaultOfAnotherOwnerIsRefusedEverywhere(t *testing.T) {
 }
 
 func TestTheVaultsOwnerRowIsNotTakenOnTrust(t *testing.T) {
-	f := newFixture(t)
-	ctx := context.Background()
-	// A second owner row, as somebody who can write the file could add one.
-	other, err := keys.NewOwner()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Destroy()
-	id, err := store.NewID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.st.AddPublicKey(ctx, store.PublicKey{ID: id, Kind: store.KeyOwner, Signing: other.VerifyingKey(), Recipient: other.Recipient(), AddedAt: fixedNow}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.sess.Add(ctx, testName, "", []byte(testValue)); !errors.Is(err, ErrWrongVault) {
-		t.Errorf("add to a vault with two owners: %v", err)
+	// A second owner row, as somebody who can write the file could add one, that
+	// the list shows before the real one and one that it shows after: neither may
+	// get through, whichever the vault happens to list first.
+	for name, at := range map[string]time.Time{"before": time.Unix(1, 0), "after": fixedNow.Add(time.Hour)} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			other, err := keys.NewOwner()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer other.Destroy()
+			id, err := store.NewID()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.st.AddPublicKey(ctx, store.PublicKey{ID: id, Kind: store.KeyOwner, Signing: other.VerifyingKey(), Recipient: other.Recipient(), AddedAt: at}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.sess.Add(ctx, testName, "", []byte(testValue)); !errors.Is(err, ErrWrongVault) {
+				t.Errorf("add to a vault with two owners: %v", err)
+			}
+			if _, err := f.sess.List(ctx); !errors.Is(err, ErrWrongVault) {
+				t.Errorf("list of a vault with two owners: %v", err)
+			}
+		})
 	}
 }
 
@@ -619,5 +629,62 @@ func TestASessionNeedsAVaultKeysAndLimits(t *testing.T) {
 	lim.Metadata = crypto.Limits{}
 	if _, err := NewSession(f.st, f.owner, lim); !errors.Is(err, crypto.ErrBadLimits) {
 		t.Errorf("no metadata limits: %v", err)
+	}
+}
+
+func TestAVaultWithNoRecoveryKeySaysSo(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.raw().Exec(`DELETE FROM recipient_records; PRAGMA foreign_keys = OFF; DELETE FROM public_keys WHERE kind = ?`, int(store.KeyRecovery)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.sess.Add(context.Background(), testName, "", []byte(testValue))
+	if !errors.Is(err, ErrRecoveryKey) || !strings.Contains(err.Error(), "holds no recovery key") {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestTheTimeOfAnAddIsInUTCToTheSecond(t *testing.T) {
+	f := newFixture(t)
+	f.sess.now = func() time.Time {
+		return time.Date(2026, 12, 28, 14, 30, 15, 987654321, time.FixedZone("test", 5*3600))
+	}
+	added := f.add(testName, "", testValue)
+	want := time.Date(2026, 12, 28, 9, 30, 15, 0, time.UTC)
+	if !added.At.Equal(want) || added.At.Nanosecond() != 0 || added.At.Location() != time.UTC {
+		t.Errorf("added at %v (%v), want %v", added.At, added.At.Location(), want)
+	}
+	list, err := f.sess.List(context.Background())
+	if err != nil || len(list.Entries) != 1 || !list.Entries[0].Changed.Equal(want) {
+		t.Errorf("%+v, %v", list, err)
+	}
+}
+
+func TestAListOpensNamesAndNeverValues(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	stranger, err := crypto.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stranger.Destroy()
+	// An item whose name is for the owner and whose value is sealed to somebody
+	// else: a list shows its name without trying the value, an open does not.
+	id, _ := store.NewID()
+	meta, _ := Meta{Name: "ONLY_THE_NAME"}.encode()
+	value := sealTo(t, testValue, testLimits.Value, stranger.Recipient())
+	sealedMeta := sealTo(t, string(meta), testLimits.Metadata, f.owner.Recipient())
+	sig, err := crypto.SignItemRecord(f.owner.Signing, crypto.ItemRecord{ItemID: [crypto.ItemIDSize]byte(id), Number: 1, CreatedAt: fixedNow.Unix(), Value: value, Metadata: sealedMeta})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.CreateItem(ctx, f.owner.VerifyingKey(), store.Version{ItemID: id, Number: 1, Value: value, Metadata: sealedMeta, CreatedAt: fixedNow, Signature: sig}, testLimits); err != nil {
+		t.Fatal(err)
+	}
+	list, err := f.sess.List(ctx)
+	if err != nil || len(list.Problems) != 0 || len(list.Entries) != 1 || list.Entries[0].Name != "ONLY_THE_NAME" {
+		t.Errorf("%+v, %v", list, err)
+	}
+	if _, err := f.sess.Open(ctx, id); !errors.Is(err, crypto.ErrWrongKey) {
+		t.Errorf("open: %v", err)
 	}
 }
