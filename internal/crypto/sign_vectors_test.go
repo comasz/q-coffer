@@ -12,12 +12,15 @@ import (
 // Known answers for signing keys and signatures.
 //
 // When these were written, the public key made from the seed 0, 1, 2 ... 31, and
-// the twelve signatures below (six purposes, two messages), came out identical
-// from three code bases that have nothing in common: Go's crypto/mldsa (which
-// this package uses), OpenSSL 4.1.0 (C) and @noble/post-quantum 0.8.0 (pure
-// JavaScript). The signatures are the deterministic variant of FIPS 204, so that
-// they can be compared byte for byte, and each was made with the context string
-// "q-coffer/v1/" and the name of the purpose, spelled out by hand in the other two
+// the fourteen signatures below (seven purposes, two messages), came out identical
+// from code bases that have nothing in common: Go's crypto/mldsa (which this
+// package uses), OpenSSL 4.1.0 (C) and, for the first twelve (every purpose but
+// "recipient", which was added later), @noble/post-quantum 0.8.0 (pure
+// JavaScript). The two "recipient" signatures were compared between Go and
+// OpenSSL only, the same way, with the item signature as a control. The
+// signatures are the deterministic variant of FIPS 204, so that they can be
+// compared byte for byte, and each was made with the context string
+// "q-coffer/v1/" and the name of the purpose, spelled out by hand in the other
 // programs, not taken from this package. What is pinned here is the SHA-512 hash
 // of each, to keep the file small.
 //
@@ -76,6 +79,8 @@ var vectorSignatureDigests = map[string]map[Purpose]string{
 		PurposePairing: "875a7c65a4b49392c2477cba8e01e4c01c9247f872518a8cac834e4a3806b1ddc0fd0c9e514e3faf719c5dd964475ccc5d89958c8c0bb828738d39622eff5003",
 		PurposeRelease: "2ebc84f088da85402d6170718aa490c8d39755174d268c8069822aa72ba7fa8c6b926d48a54fde4883f3dac6f5bec86371937488bcf69656e0ab1468c502b3cc",
 		PurposeItem:    "8776d514b40662681347daa8cf4d9b58028f2c307e4d7780096365023463d78ee2b6e79652a31726632a01d513b8b61dca9a446d0162bff01509398e56137546",
+
+		PurposeRecipient: "093e9e8c22d759c638a424205712ee40449e95aa57111fa8e594c55b0aac08ecf152c693707482b08da186bb6c03f55ed0b97456e462ccc2750719cd3807fc6e",
 	},
 	"long": {
 		PurposeGrant:   "1c3149edc02237f6dca7696cc24d9663a660d31b22fdc8a08ee6e664d858059b5078e2e182a5b3ab24becee61aeba3bab0de6e6530417f7ab3eddc0760e93b35",
@@ -84,6 +89,8 @@ var vectorSignatureDigests = map[string]map[Purpose]string{
 		PurposePairing: "93fd4d247908a86f2c8e4954b8b4c2103874461a790521ad9694d0eb8bb5d97f180454d2cbc5de11c4c625a311cd6c89fb7d425a0233722743237040b3a5a216",
 		PurposeRelease: "ee954c596a88f6ae70fea7c024df5b9b8dfba181c609f3eb9b0adaf0b63a84285860d36a9205c02ffbe2f062b36d4400117e7cf8ae805d4cfe620e0288c6dee2",
 		PurposeItem:    "24dc86f1750d915b40885649256fd7797a9c009584ba74a28f5558a7bdbfa1c38000b12b4a392465fbc561475c890be91695f3c1f314504dcf0506252288c27c",
+
+		PurposeRecipient: "0a07f96e241331d8c286e07bb0010b73a31e3c75816fc94d15446b9f6faeb57a27aed0019277ab8c118a15d5d01ec990e33c71a2d64c6f26ae4ea6d45d5cc0f6",
 	},
 }
 
@@ -153,7 +160,7 @@ func TestDeterministicSignaturesMatchTheOtherImplementations(t *testing.T) {
 		}
 	}
 
-	// The six purposes give six different signatures of the same message.
+	// The seven purposes give seven different signatures of the same message.
 	seen := map[string]Purpose{}
 	for purpose, digest := range vectorSignatureDigests["short"] {
 		if other, dup := seen[digest]; dup {

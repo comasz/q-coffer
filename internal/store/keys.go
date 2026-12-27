@@ -87,6 +87,11 @@ func insertKey(ctx context.Context, db execer, k PublicKey) error {
 }
 
 // PublicKey returns the key stored under id, or ErrNotFound.
+//
+// The rows are the vault's own and anyone who can write the file can add or
+// change one. Never seal a secret to a recipient read here: for the recovery and
+// break-glass keys use [Store.TrustedRecipient], which checks the owner's
+// signature.
 func (s *Store) PublicKey(ctx context.Context, id ID) (PublicKey, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT id, kind, verifying_key, recipient, created_at FROM public_keys WHERE id = ?`, id[:])
@@ -97,7 +102,8 @@ func (s *Store) PublicKey(ctx context.Context, id ID) (PublicKey, error) {
 	return k, err
 }
 
-// PublicKeys returns every stored key of the given kind, oldest first.
+// PublicKeys returns every stored key of the given kind, oldest first. See
+// [Store.PublicKey] for why a recipient read here is not to be sealed to.
 func (s *Store) PublicKeys(ctx context.Context, kind KeyKind) ([]PublicKey, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, kind, verifying_key, recipient, created_at FROM public_keys WHERE kind = ? ORDER BY created_at, id`, int(kind))

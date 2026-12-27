@@ -31,10 +31,12 @@ var purposeContexts = map[Purpose]string{
 	PurposePairing: "q-coffer/v1/pairing",
 	PurposeRelease: "q-coffer/v1/release",
 	PurposeItem:    "q-coffer/v1/item",
+
+	PurposeRecipient: "q-coffer/v1/recipient",
 }
 
 // allPurposes lists the purposes in a fixed order.
-var allPurposes = []Purpose{PurposeGrant, PurposeRequest, PurposeAudit, PurposePairing, PurposeRelease, PurposeItem}
+var allPurposes = []Purpose{PurposeGrant, PurposeRequest, PurposeAudit, PurposePairing, PurposeRelease, PurposeItem, PurposeRecipient}
 
 // signErrors are all the errors the signing functions and the signing key
 // parsers can return. Like the others they are constants, so none can hold any of
@@ -272,7 +274,7 @@ func TestSignRefusals(t *testing.T) {
 		"a zero key":            {new(SigningKey), PurposeGrant, signedRecord, ErrNoKey},
 		"a destroyed key":       {destroyed, PurposeGrant, signedRecord, ErrNoKey},
 		"no purpose":            {good, 0, signedRecord, ErrBadPurpose},
-		"a purpose that is not": {good, Purpose(7), signedRecord, ErrBadPurpose},
+		"a purpose that is not": {good, Purpose(200), signedRecord, ErrBadPurpose},
 		"a nil message":         {good, PurposeGrant, nil, ErrEmptyMessage},
 		"an empty message":      {good, PurposeGrant, []byte{}, ErrEmptyMessage},
 	} {

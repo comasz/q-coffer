@@ -73,7 +73,7 @@ A folder holds one form or the other. A folder that holds both is refused by eve
 
 ## What is encrypted to whom
 
-- **A normal secret** is an age file encrypted to: the owner, the recovery identity, and each agent currently granted that secret.
+- **A normal secret** is an age file encrypted to: the owner, the recovery identity, and each agent currently granted that secret. The owner's device seals to the recovery and break-glass keys only after it has checked the owner's signature on them ([Recipient records](#recipient-records)).
 - **The secret's name, notes and settings** are a separate small age file with the same recipients. The server sees only an opaque id, sizes and timestamps.
 - **A break-glass item** is encrypted to the break-glass identity and the recovery identity only. It is **not** encrypted to the owner directly, so an owner device alone cannot open it.
 - **Changing who can read a secret** (granting or revoking) means the owner's device decrypts and re-encrypts it to the new set of recipients. The server never sees the plaintext.
@@ -121,7 +121,7 @@ So every sealed message that is stored is covered by a record signed by its owne
 
 ## Signatures
 
-`Sign` signs a message with a signing key, for one purpose, and `Verify` checks the signature with the matching verifying key and the same purpose. They are the only way the rest of q-coffer signs or checks a grant, a request, an audit entry, a pairing, a break-glass release or a stored secret version.
+`Sign` signs a message with a signing key, for one purpose, and `Verify` checks the signature with the matching verifying key and the same purpose. They are the only way the rest of q-coffer signs or checks a grant, a request, an audit entry, a pairing, a break-glass release, a stored secret version or a recipient record.
 
 **Keys and formats.** A signing key is an ML-DSA-65 private key, kept as the 32-byte seed it is made from, so its public half is always derived from it and the two cannot disagree. A verifying key is the public half. Every binary form starts with two bytes, the format version and the algorithm (both 1 today), and a reader refuses every other pair instead of guessing, so that another algorithm, such as a composite signature, can be added later without old data being misread.
 
@@ -133,7 +133,7 @@ So every sealed message that is stored is covered by a record signed by its owne
 
 A verifying key is also written as text: the unpadded URL-safe base64 of RFC 4648, 2606 characters, with exactly one text for each key so that it can sit in a URL, a file name, JSON or TOML. Its fingerprint is the SHA-512 hash of that text, in hex. A signing key never turns into text by accident: printing, logging or encoding one gives a short placeholder that names it by its fingerprint, or an error, and `Export` is the only way to get the key out.
 
-**Purposes.** Every signature is made for one purpose, which is the ML-DSA context string, part of what is signed. A signature made for one purpose fails for every other purpose, with the same key and the same message. The program picks one of the six below. It cannot pass other text, there is no default, and the empty purpose is an error.
+**Purposes.** Every signature is made for one purpose, which is the ML-DSA context string, part of what is signed. A signature made for one purpose fails for every other purpose, with the same key and the same message. The program picks one of the seven below. It cannot pass other text, there is no default, and the empty purpose is an error.
 
 | Purpose | Context string | Signs |
 | --- | --- | --- |
@@ -143,6 +143,7 @@ A verifying key is also written as text: the unpadded URL-safe base64 of RFC 464
 | Pairing | `q-coffer/v1/pairing` | The pairing of a new agent or device |
 | Release | `q-coffer/v1/release` | The approval that releases a share of a break-glass key |
 | Item | `q-coffer/v1/item` | One stored version of a secret, by the owner |
+| Recipient | `q-coffer/v1/recipient` | The owner's statement of which public key the recovery role and the break-glass role seal to |
 
 **What a signature says.** That the holder of the key signed exactly these bytes, for this purpose. It says nothing more, and the caller must supply the rest:
 
@@ -220,6 +221,29 @@ The signature is an ordinary `Sign` for the purpose `q-coffer/v1/grant`. A grant
 **Checking.** In this order: the grant is complete and well formed (an error that says so), the signature (the same errors as any signature), then the time. The signature comes before the time so that a forged grant is never reported as merely out of date. A grant is good before the second it ends and not in it, and a grant dated later than the clock plus the allowed skew (`requests.max_clock_skew`) is not yet in force. The zero time is never in force, and a negative skew counts as none.
 
 **What it does not say.** That the grant is the newest one for the agent and the item: an older grant, shown again, still verifies, which is how a server could keep showing the grant from before the owner narrowed it. The serial is in the signed bytes so that a reader that remembers the highest serial it has seen for the pair can refuse an older one; the vault's `Checker.Authorize` takes that number. A reader that has never seen the pair cannot tell. It also does not say who is asking, and it does not stop a copy of a grant held by someone else from being used by the agent it names; the caller checks that the requester holds the key.
+
+## Recipient records
+
+A secret is sealed to the owner, to the recovery key and (for break glass) to the break-glass key. The owner's device has its own key in its own key folder, but the other two it reads from the vault, and the vault is a file that somebody else may be able to write. If the recovery key could be replaced there, every secret sealed afterwards would open for whoever made the new key, and nothing would show it. So the owner signs which key each of those two roles seals to: `SignRecipientRecord` makes the signature when the vault is set up (and would again if a key were ever replaced), and `VerifyRecipientRecord` checks it. The owner's device checks it, with the owner's verifying key from its own key folder (never one from the vault), before it seals to a key it read from the vault, and refuses the key if the check fails.
+
+**What is signed.** Exactly 91 bytes, every field with a fixed size and a fixed place:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | The record format, 1 |
+| 1 | 1 | The kind of record, 5 (1 is an item version, 2 a grant, 3 an audit entry, 4 a request) |
+| 2 | 1 | The role: 1 the recovery key, 2 the break-glass key |
+| 3 | 8 | The serial, big endian |
+| 11 | 16 | The vault's id for the key entry |
+| 27 | 64 | SHA-512 of the key's text (`age1pq1...`), which is the key's fingerprint |
+
+The signature is an ordinary `Sign` for the purpose `q-coffer/v1/recipient`. The role, the entry and the key are all in it, so a key cannot be moved to the other role, an entry cannot be given another key, and a record cannot be used for any entry but its own. The serial is 1 for the first key of a role and goes up if the owner ever replaces it.
+
+**What it refuses.** Signing and checking both refuse a role that is not 1 or 2, an entry of all zeros, a serial below 1 and a missing key, as an incomplete record, before they look at any signature, so a half-read row is never reported as a forged one. Everything else (another key, role, entry or serial, another signer, another purpose) is "the signature does not match".
+
+**How the vault is read.** The vault keeps one record for each role and serial, and the key itself in its list of public keys. A reader takes the record with the highest serial for the role, rebuilds the record from the key entry that record names, and checks the signature; it never falls back to an older record. A role with no record is refused, and so is a key entry that is not there, that has no recipient, or that is of another kind. A key in the list that no record names is never used: someone who can write the file can add as many as they like.
+
+**What it does not say.** That the record is the newest: an older record, shown again with its own signature, still checks out, and a reader that remembers the highest serial it has seen for a role would notice (nothing replaces these keys yet, so there is only serial 1). It does not cover the owner's own key, which the owner's device takes from its own identity and never from the vault, or the keys of agents, which the owner approves one by one when an agent is paired. The recovery kit carries the fingerprint of the recovery key on paper, which nobody who holds the computer or the vault can change, so the owner can compare it with the one the vault reports (`qcoffer keys check --vault`).
 
 ## Splitting
 

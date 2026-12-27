@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keychain"
 	"github.com/comasz/q-coffer/internal/keychain/keychaintest"
 	"github.com/comasz/q-coffer/internal/keys"
@@ -444,5 +446,243 @@ func TestInitAndTheKeysCommandsLookInTheSameFolderForAVault(t *testing.T) {
 	}
 	if code, out, errOut := runKeysCmd(t, "check", "--vault", f.vault); code != 0 {
 		t.Fatalf("keys check --vault: exit %d: %q %q", code, out, errOut)
+	}
+}
+
+// onVault runs one statement on the vault file as anybody who can write it could.
+func onVault(t *testing.T, vault, query string, args ...any) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+vault+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if _, err := db.Exec(query, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// lineWith returns the line of text that has want in it, or "".
+func lineWith(text, want string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, want) {
+			return line
+		}
+	}
+	return ""
+}
+
+func TestKeysCheckShowsTheKeysTheOwnerSignedAndTheRecoveryFingerprintIsOnTheKit(t *testing.T) {
+	useKeychain(t, keychaintest.New())
+	f := newInitFiles(t, "")
+	if code, out, errOut := setUp(t, f, last(4)); code != 0 {
+		t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+	}
+	code, out, errOut := runKeysCmd(t, "check", "--keys-dir", f.keys, "--vault", f.vault)
+	if code != 0 || errOut != "" {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+	for _, want := range []string{"each signed by your owner key", "Recovery key:", "Break-glass key:", "the same as on your recovery kit"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output does not say %q:\n%s", want, out)
+		}
+	}
+	// The recovery key's fingerprint is on the paper: it is what the owner compares.
+	recovery := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(lineWith(out, "Recovery key:"), "  Recovery key:"), "(the same as on your recovery kit)"))
+	if len(recovery) != 19 || !strings.Contains(fileText(t, f.kit), recovery) {
+		t.Errorf("the recovery fingerprint %q is not on the kit", recovery)
+	}
+	glass := strings.TrimSpace(strings.TrimPrefix(lineWith(out, "Break-glass key:"), "  Break-glass key:"))
+	if len(glass) != 19 || glass == recovery {
+		t.Errorf("the break-glass fingerprint %q", glass)
+	}
+	noKeyText(t, "keys check", out, errOut)
+	// Only fingerprints: no recipient text is printed.
+	if strings.Contains(out, "age1pq1") {
+		t.Errorf("a whole key was printed:\n%s", out)
+	}
+	// The folder next to the vault is found without --keys-dir, and shows the same.
+	if f.keys != filepath.Join(f.dir, "owner") {
+		t.Fatal("the test's keys are not in the folder next to the vault")
+	}
+	code, again, errOut := runKeysCmd(t, "check", "--vault", f.vault)
+	if code != 0 || errOut != "" || lineWith(again, "Recovery key:") != lineWith(out, "Recovery key:") {
+		t.Fatalf("with only --vault: exit %d: %q %q", code, again, errOut)
+	}
+}
+
+func TestKeysCheckRefusesAVaultWhoseKeyWasReplaced(t *testing.T) {
+	for name, c := range map[string]struct {
+		damage func(t *testing.T, vault string, other string)
+		says   string
+		kind   string
+	}{
+		"the recovery key was replaced": {func(t *testing.T, v, other string) {
+			onVault(t, v, `UPDATE public_keys SET recipient = ? WHERE kind = 2`, []byte(other))
+		}, "the recovery key in", "Recovery key:"},
+		"the break-glass key was replaced": {func(t *testing.T, v, other string) {
+			onVault(t, v, `UPDATE public_keys SET recipient = ? WHERE kind = 3`, []byte(other))
+		}, "the break-glass key in", "Break-glass key:"},
+		"the two keys traded places": {func(t *testing.T, v, _ string) {
+			onVault(t, v, `UPDATE public_keys SET kind = 5 - kind WHERE kind IN (2, 3)`)
+		}, "is damaged or was changed", "Recovery key:"},
+	} {
+		useKeychain(t, keychaintest.New())
+		f := newInitFiles(t, "")
+		if code, out, errOut := setUp(t, f, last(4)); code != 0 {
+			t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+		}
+		other, err := crypto.NewIdentity()
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.damage(t, f.vault, other.Recipient().String())
+		other.Destroy()
+		code, out, errOut := runKeysCmd(t, "check", "--keys-dir", f.keys, "--vault", f.vault)
+		if code != 1 {
+			t.Errorf("%s: exit %d: %q %q", name, code, out, errOut)
+		}
+		for _, want := range []string{c.says, "Do not add secrets to this vault"} {
+			if !strings.Contains(errOut, want) {
+				t.Errorf("%s: the error does not say %q: %q", name, want, errOut)
+			}
+		}
+		// The key that was swapped in is never shown as one the owner signed (a key
+		// that is fine may be shown before the damaged one is reached).
+		if strings.Contains(out, c.kind) {
+			t.Errorf("%s: a fingerprint was shown for a key that is not the owner's:\n%s", name, out)
+		}
+		noKeyText(t, name, out, errOut)
+	}
+}
+
+func TestKeysCheckSaysWhenTheOwnerNeverSignedAKey(t *testing.T) {
+	useKeychain(t, keychaintest.New())
+	f := newInitFiles(t, "")
+	if code, out, errOut := setUp(t, f, last(4)); code != 0 {
+		t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+	}
+	onVault(t, f.vault, `DELETE FROM recipient_records`)
+	code, out, errOut := runKeysCmd(t, "check", "--keys-dir", f.keys, "--vault", f.vault)
+	if code != 1 || !strings.Contains(errOut, "was never signed by you") || !strings.Contains(errOut, "Do not add secrets") {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+	if strings.Contains(out, "Recovery key:") {
+		t.Errorf("a key nobody signed was shown:\n%s", out)
+	}
+}
+
+func TestKeysCheckSaysWhenTheVaultIsAnotherOwners(t *testing.T) {
+	kc := keychaintest.New()
+	useKeychain(t, kc)
+	mine, theirs := newInitFiles(t, ""), newInitFiles(t, "")
+	for _, f := range []initFiles{mine, theirs} {
+		if code, out, errOut := setUp(t, f, last(4)); code != 0 {
+			t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+		}
+	}
+	// My keys, their vault: not mine, and nothing of it is shown as checked.
+	code, out, errOut := runKeysCmd(t, "check", "--keys-dir", mine.keys, "--vault", theirs.vault)
+	if code != 1 || !strings.Contains(errOut, "not the vault these keys belong to") {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+	if strings.Contains(out, "Recovery key:") {
+		t.Errorf("another owner's key was shown:\n%s", out)
+	}
+}
+
+func TestKeysCheckWithNoVaultFileSaysSoAndMakesNone(t *testing.T) {
+	useKeychain(t, keychaintest.New())
+	f := newInitFiles(t, "")
+	if code, out, errOut := setUp(t, f, last(4)); code != 0 {
+		t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+	}
+	missing := filepath.Join(t.TempDir(), "vault.db")
+	code, out, errOut := runKeysCmd(t, "check", "--keys-dir", f.keys, "--vault", missing)
+	if code != 0 || errOut != "" || !strings.Contains(out, "so the recovery key and the break-glass key were not checked") {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+	if _, err := os.Stat(missing); err == nil {
+		t.Fatal("checking the keys made a vault")
+	}
+	// Without --vault there is nothing to say about one.
+	if _, out, _ := runKeysCmd(t, "check", "--keys-dir", f.keys); strings.Contains(out, "vault") {
+		t.Errorf("a check with no vault speaks of one:\n%s", out)
+	}
+}
+
+func TestKeysCheckWillNotOpenAFileThatIsNotAVault(t *testing.T) {
+	useKeychain(t, keychaintest.New())
+	f := newInitFiles(t, "")
+	if code, out, errOut := setUp(t, f, last(4)); code != 0 {
+		t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+	}
+	notes := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(notes, []byte("test-value-not-a-real-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := runKeysCmd(t, "check", "--keys-dir", f.keys, "--vault", notes)
+	if code != 1 || !strings.Contains(errOut, "not a q-coffer vault") {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+	if got := fileText(t, notes); got != "test-value-not-a-real-secret\n" {
+		t.Fatalf("the file was changed: %q", got)
+	}
+}
+
+func TestKeysCheckSaysWhenTheVaultHoldsNoKeyForARole(t *testing.T) {
+	useKeychain(t, keychaintest.New())
+	f := newInitFiles(t, "")
+	if code, out, errOut := setUp(t, f, last(4)); code != 0 {
+		t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+	}
+	onVault(t, f.vault, `DELETE FROM recipient_records WHERE role = 2`)
+	onVault(t, f.vault, `DELETE FROM breakglass_shares`)
+	onVault(t, f.vault, `DELETE FROM public_keys WHERE kind = 3`)
+	code, out, errOut := runKeysCmd(t, "check", "--keys-dir", f.keys, "--vault", f.vault)
+	if code != 1 || !strings.Contains(errOut, "holds no break-glass key") {
+		t.Fatalf("exit %d: %q %q", code, out, errOut)
+	}
+}
+
+// A second owner key, or an owner key with another recipient, is not the vault
+// these keys belong to, even if every record still checks.
+func TestKeysCheckSaysWhenTheVaultsOwnerRowIsNotTheFoldersKey(t *testing.T) {
+	other, err := crypto.NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Destroy()
+	otherSigning, err := crypto.NewSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherSigning.Destroy()
+	for name, damage := range map[string]func(t *testing.T, vault string){
+		"another recipient": func(t *testing.T, vault string) {
+			onVault(t, vault, `UPDATE public_keys SET recipient = ? WHERE kind = 1`, []byte(other.Recipient().String()))
+		},
+		"another signing key": func(t *testing.T, vault string) {
+			onVault(t, vault, `UPDATE public_keys SET verifying_key = ? WHERE kind = 1`, otherSigning.VerifyingKey().Bytes())
+		},
+		"a second owner key": func(t *testing.T, vault string) {
+			// Made later than the real one, so that it is not the first row anybody reads.
+			onVault(t, vault, `INSERT INTO public_keys (id, kind, verifying_key, recipient, created_at) VALUES (?, 1, ?, ?, 4102444800)`,
+				bytes.Repeat([]byte{9}, 16), otherSigning.VerifyingKey().Bytes(), []byte(other.Recipient().String()))
+		},
+		"no owner key": func(t *testing.T, vault string) {
+			onVault(t, vault, `DELETE FROM public_keys WHERE kind = 1`)
+		},
+	} {
+		useKeychain(t, keychaintest.New())
+		f := newInitFiles(t, "")
+		if code, out, errOut := setUp(t, f, last(4)); code != 0 {
+			t.Fatalf("init: exit %d: %q %q", code, out, errOut)
+		}
+		damage(t, f.vault)
+		code, out, errOut := runKeysCmd(t, "check", "--keys-dir", f.keys, "--vault", f.vault)
+		if code != 1 || !strings.Contains(errOut, "not the vault these keys belong to") {
+			t.Errorf("%s: exit %d: %q %q", name, code, out, errOut)
+		}
 	}
 }

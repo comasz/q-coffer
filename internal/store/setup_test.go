@@ -72,6 +72,7 @@ func newGlass(t *testing.T, ownerID, recoveryID, glassID byte) *glass {
 	}
 	shares[0].Destroy()
 	bg.Destroy()
+	g.resign(t)
 	t.Cleanup(func() {
 		g.owner.Destroy()
 		g.signing.Destroy()
@@ -80,6 +81,20 @@ func newGlass(t *testing.T, ownerID, recoveryID, glassID byte) *glass {
 		clear(g.text)
 	})
 	return g
+}
+
+// resign signs the setup's two records again with the owner's signing key, after
+// a test has changed what they cover.
+func (g *glass) resign(t *testing.T) {
+	t.Helper()
+	records := g.su.recipientRecords()
+	var err error
+	if g.su.RecoverySignature, err = crypto.SignRecipientRecord(g.signing, records[0].record); err != nil {
+		t.Fatal(err)
+	}
+	if g.su.BreakGlassSignature, err = crypto.SignRecipientRecord(g.signing, records[1].record); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func tableCount(t *testing.T, s *Store, table string) int {
@@ -95,8 +110,8 @@ func tableCount(t *testing.T, s *Store, table string) int {
 // must leave behind.
 func requireEmpty(t *testing.T, s *Store, what string) {
 	t.Helper()
-	if k, p := tableCount(t, s, "public_keys"), tableCount(t, s, "breakglass_shares"); k != 0 || p != 0 {
-		t.Fatalf("%s: %d keys and %d shares were stored", what, k, p)
+	if k, p, r := tableCount(t, s, "public_keys"), tableCount(t, s, "breakglass_shares"), tableCount(t, s, "recipient_records"); k != 0 || p != 0 || r != 0 {
+		t.Fatalf("%s: %d keys, %d shares and %d recipient records were stored", what, k, p, r)
 	}
 }
 
@@ -303,6 +318,32 @@ func TestASetupThatFailsHalfWayLeavesNothing(t *testing.T) {
 	}
 	if err := s.Initialize(ctx, g.su, shareLimits); err != nil {
 		t.Fatalf("a setup after a failed one: %v", err)
+	}
+}
+
+// The same, with the owner's second record the one that cannot be written: the
+// keys and the first record that are already in the transaction must go too.
+func TestASetupThatFailsAtItsRecordsLeavesNothing(t *testing.T) {
+	for name, trigger := range map[string]string{
+		"the first record":  `CREATE TRIGGER stop_a_record BEFORE INSERT ON recipient_records WHEN NEW.role = 1 BEGIN SELECT RAISE(ABORT, 'no'); END`,
+		"the second record": `CREATE TRIGGER stop_a_record BEFORE INSERT ON recipient_records WHEN NEW.role = 2 BEGIN SELECT RAISE(ABORT, 'no'); END`,
+	} {
+		s, _ := openTemp(t)
+		ctx := context.Background()
+		if _, err := s.db.Exec(trigger); err != nil {
+			t.Fatal(err)
+		}
+		g := newGlass(t, 1, 2, 3)
+		if err := s.Initialize(ctx, g.su, shareLimits); err == nil {
+			t.Fatalf("%s: the setup went through although a record could not be written", name)
+		}
+		requireEmpty(t, s, name)
+		if _, err := s.db.Exec(`DROP TRIGGER stop_a_record`); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Initialize(ctx, g.su, shareLimits); err != nil {
+			t.Fatalf("%s: a setup after a failed one: %v", name, err)
+		}
 	}
 }
 
