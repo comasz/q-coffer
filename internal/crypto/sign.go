@@ -45,6 +45,12 @@ const (
 	// that a reader knows where a sealed value belongs and who put it there
 	// ("q-coffer/v1/item").
 	PurposeItem
+
+	// PurposeRecipient is for the owner's statement of which public key a role
+	// seals to: the recovery key or the break-glass key ("q-coffer/v1/recipient").
+	// It is what lets a device that is about to seal a secret know that the key it
+	// read from the vault is the one the owner chose.
+	PurposeRecipient
 )
 
 // contextPrefix starts every context string. Its version is the format version.
@@ -59,6 +65,8 @@ var purposeNames = [...]string{
 	PurposePairing: "pairing",
 	PurposeRelease: "release",
 	PurposeItem:    "item",
+
+	PurposeRecipient: "recipient",
 }
 
 // context returns the ML-DSA context string for the purpose, and false for a

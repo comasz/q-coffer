@@ -121,7 +121,7 @@ So every sealed message that is stored is covered by a record signed by its owne
 
 ## Signatures
 
-`Sign` signs a message with a signing key, for one purpose, and `Verify` checks the signature with the matching verifying key and the same purpose. They are the only way the rest of q-coffer signs or checks a grant, a request, an audit entry, a pairing, a break-glass release or a stored secret version.
+`Sign` signs a message with a signing key, for one purpose, and `Verify` checks the signature with the matching verifying key and the same purpose. They are the only way the rest of q-coffer signs or checks a grant, a request, an audit entry, a pairing, a break-glass release, a stored secret version or a recipient record.
 
 **Keys and formats.** A signing key is an ML-DSA-65 private key, kept as the 32-byte seed it is made from, so its public half is always derived from it and the two cannot disagree. A verifying key is the public half. Every binary form starts with two bytes, the format version and the algorithm (both 1 today), and a reader refuses every other pair instead of guessing, so that another algorithm, such as a composite signature, can be added later without old data being misread.
 
@@ -133,7 +133,7 @@ So every sealed message that is stored is covered by a record signed by its owne
 
 A verifying key is also written as text: the unpadded URL-safe base64 of RFC 4648, 2606 characters, with exactly one text for each key so that it can sit in a URL, a file name, JSON or TOML. Its fingerprint is the SHA-512 hash of that text, in hex. A signing key never turns into text by accident: printing, logging or encoding one gives a short placeholder that names it by its fingerprint, or an error, and `Export` is the only way to get the key out.
 
-**Purposes.** Every signature is made for one purpose, which is the ML-DSA context string, part of what is signed. A signature made for one purpose fails for every other purpose, with the same key and the same message. The program picks one of the six below. It cannot pass other text, there is no default, and the empty purpose is an error.
+**Purposes.** Every signature is made for one purpose, which is the ML-DSA context string, part of what is signed. A signature made for one purpose fails for every other purpose, with the same key and the same message. The program picks one of the seven below. It cannot pass other text, there is no default, and the empty purpose is an error.
 
 | Purpose | Context string | Signs |
 | --- | --- | --- |
@@ -143,6 +143,7 @@ A verifying key is also written as text: the unpadded URL-safe base64 of RFC 464
 | Pairing | `q-coffer/v1/pairing` | The pairing of a new agent or device |
 | Release | `q-coffer/v1/release` | The approval that releases a share of a break-glass key |
 | Item | `q-coffer/v1/item` | One stored version of a secret, by the owner |
+| Recipient | `q-coffer/v1/recipient` | The owner's statement of which public key the recovery role and the break-glass role seal to |
 
 **What a signature says.** That the holder of the key signed exactly these bytes, for this purpose. It says nothing more, and the caller must supply the rest:
 
