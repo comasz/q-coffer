@@ -32,8 +32,9 @@ const (
 
 // Setup is everything a new vault is given when the owner sets it up, in one
 // piece, so that a vault is never left with some of it: the owner's keys, the
-// recovery key's public half, the break-glass key's public half and the two
-// shares the break-glass private key was split into.
+// recovery key's public half, the break-glass key's public half, the owner's
+// signatures that those two are the keys to use, and the two shares the
+// break-glass private key was split into.
 //
 // It holds public keys and shares only. The private keys of the owner stay on
 // the owner's device, the recovery key goes onto the kit and nowhere else, and
@@ -53,6 +54,13 @@ type Setup struct {
 	// private half was split into the two shares below.
 	BreakGlassID        ID
 	BreakGlassRecipient crypto.Recipient
+	// RecoverySignature and BreakGlassSignature are the owner's signatures on the
+	// records that say these two keys are the ones their roles seal to (serial
+	// [FirstRecipientSerial], see [crypto.RecipientRecord]). Initialize checks
+	// them with OwnerSigning before it writes anything, and keeps them, so that a
+	// device can later tell the keys the owner chose from keys that someone who
+	// can write the file put in their place.
+	RecoverySignature, BreakGlassSignature []byte
 	// OwnerShare is the owner's share of that key, sealed to OwnerRecipient.
 	OwnerShare []byte
 	// ServerShare is the server's share. The store keeps a copy of its bytes and
@@ -84,7 +92,7 @@ func (su Setup) check(lim crypto.Limits) error {
 	if err := crypto.CheckSealed(su.OwnerShare, lim); err != nil {
 		return fmt.Errorf("%w: the owner's share is not a sealed message", ErrInvalid)
 	}
-	return nil
+	return su.checkRecipientRecords()
 }
 
 // Initialize sets a new vault up: it stores the owner's, the recovery and the
@@ -127,6 +135,9 @@ func (s *Store) Initialize(ctx context.Context, su Setup, lim crypto.Limits) err
 		if err := insertKey(ctx, tx, k); err != nil {
 			return err
 		}
+	}
+	if err := su.insertRecipientRecords(ctx, tx); err != nil {
+		return err
 	}
 	for _, sh := range []struct {
 		holder ShareHolder

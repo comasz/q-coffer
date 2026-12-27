@@ -88,7 +88,28 @@ func NewSetup(now time.Time) (s *Setup, err error) {
 	if err = s.splitBreakGlass(); err != nil {
 		return s, err
 	}
+	if err = s.signRecipients(); err != nil {
+		return s, err
+	}
 	return s, nil
+}
+
+// signRecipients has the owner sign which key the recovery role and which key
+// the break-glass role seal to. The vault keeps the signatures with the keys, and
+// every device that later seals a secret to one of them checks them first, with
+// the owner's key from its own folder: that is what stops somebody who can write
+// the vault file from putting a key of their own in the recovery key's place.
+func (s *Setup) signRecipients() error {
+	var err error
+	if s.record.RecoverySignature, err = crypto.SignRecipientRecord(s.owner.Signing, crypto.RecipientRecord{
+		Role: crypto.RoleRecovery, KeyID: s.record.RecoveryID, Serial: store.FirstRecipientSerial, Recipient: s.record.RecoveryRecipient,
+	}); err != nil {
+		return err
+	}
+	s.record.BreakGlassSignature, err = crypto.SignRecipientRecord(s.owner.Signing, crypto.RecipientRecord{
+		Role: crypto.RoleBreakGlass, KeyID: s.record.BreakGlassID, Serial: store.FirstRecipientSerial, Recipient: s.record.BreakGlassRecipient,
+	})
+	return err
 }
 
 // splitBreakGlass makes the break-glass identity, splits it into the owner's
@@ -360,6 +381,22 @@ func (s *Setup) verify(ctx context.Context, w Where) error {
 		got, err := w.Store.PublicKey(ctx, want.ID)
 		if err != nil || got.Kind != want.Kind || got.Signing != want.Signing || got.Recipient != want.Recipient {
 			return fail("a public key in the vault is not the one that was made")
+		}
+	}
+	// The owner's signature on the recovery and break-glass keys must check with
+	// the owner's key as it is in the folder, which is where every later device
+	// takes it from: a vault whose keys check only with a key of its own is no use.
+	for _, want := range []struct {
+		role crypto.RecipientRole
+		id   store.ID
+		key  crypto.Recipient
+	}{
+		{crypto.RoleRecovery, s.record.RecoveryID, s.record.RecoveryRecipient},
+		{crypto.RoleBreakGlass, s.record.BreakGlassID, s.record.BreakGlassRecipient},
+	} {
+		got, err := w.Store.TrustedRecipient(ctx, disk.VerifyingKey(), want.role)
+		if err != nil || got.KeyID != want.id || got.Recipient != want.key || got.Serial != store.FirstRecipientSerial {
+			return fail("the owner's signature on the " + want.role.String() + " key does not check with the owner's saved key")
 		}
 	}
 	shares, err := w.Store.BreakGlassShares(ctx, s.record.BreakGlassID)

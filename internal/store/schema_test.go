@@ -150,6 +150,10 @@ func TestSchemaIsPinned(t *testing.T) {
 		"breakglass_shares.holder INTEGER", // 1 the owner's share (sealed), 2 the server's
 		"breakglass_shares.share BLOB",     // sealed to the owner, or a share of the key
 		"breakglass_shares.created_at INTEGER",
+		"recipient_records.role INTEGER",   // 1 the recovery key, 2 the break-glass key
+		"recipient_records.serial INTEGER", // 1, 2, 3 ...; the highest is the current key
+		"recipient_records.key_id BLOB",    // the public_keys entry the owner signed for
+		"recipient_records.signature BLOB", // the owner's signature on the record
 		"public_keys.created_at INTEGER",
 		"public_keys.id BLOB",
 		"public_keys.kind INTEGER",

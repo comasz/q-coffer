@@ -296,6 +296,20 @@ func TestAConfirmedSetupSetsTheVaultUp(t *testing.T) {
 	if rep, err := audit.Verify(ctx, f.st, f.serverKey.VerifyingKey(), audit.VerifyOptions{PageSize: 10}); err != nil || rep.Entries != 1 {
 		t.Fatalf("the log does not check out: %v %+v", err, rep)
 	}
+	// The owner signed the recovery and break-glass keys, and the signatures check
+	// with the key the folder holds, which is where a device takes it from.
+	for role, want := range map[crypto.RecipientRole]struct {
+		id  store.ID
+		key crypto.Recipient
+	}{
+		crypto.RoleRecovery:   {s.record.RecoveryID, s.record.RecoveryRecipient},
+		crypto.RoleBreakGlass: {s.record.BreakGlassID, s.record.BreakGlassRecipient},
+	} {
+		got, err := f.st.TrustedRecipient(ctx, disk.VerifyingKey(), role)
+		if err != nil || got.KeyID != want.id || got.Recipient != want.key || got.Serial != 1 {
+			t.Fatalf("the %s key the owner signed: %+v, %v", role, got, err)
+		}
+	}
 	// What is kept is what verify reads back.
 	if err := s.verify(ctx, f.where()); err != nil {
 		t.Fatalf("the check after the setup: %v", err)
@@ -707,6 +721,10 @@ func TestTheCheckAfterwardsCatchesWhatWasNotKept(t *testing.T) {
 		rec := s.record
 		if change != nil {
 			change(s, &rec)
+			// The vault refuses a setup whose owner signatures do not match its keys,
+			// so what a damaged vault holds is modelled with records that are signed
+			// for these very keys by the owner key the record names.
+			signRecordsFor(t, &rec, s.Owner().Signing, other.Owner().Signing)
 		}
 		// A vault that holds exactly this record, and a folder that holds the
 		// setup's own keys.
@@ -734,6 +752,28 @@ func TestTheCheckAfterwardsCatchesWhatWasNotKept(t *testing.T) {
 		}
 		_ = st.Close()
 	}
+}
+
+// signRecordsFor signs the recovery and break-glass records of rec with whichever
+// of the keys is the owner key rec names.
+func signRecordsFor(t *testing.T, rec *store.Setup, candidates ...*crypto.SigningKey) {
+	t.Helper()
+	for _, key := range candidates {
+		if key.VerifyingKey() != rec.OwnerSigning {
+			continue
+		}
+		var err error
+		if rec.RecoverySignature, err = crypto.SignRecipientRecord(key, crypto.RecipientRecord{
+			Role: crypto.RoleRecovery, KeyID: rec.RecoveryID, Serial: store.FirstRecipientSerial, Recipient: rec.RecoveryRecipient}); err != nil {
+			t.Fatal(err)
+		}
+		if rec.BreakGlassSignature, err = crypto.SignRecipientRecord(key, crypto.RecipientRecord{
+			Role: crypto.RoleBreakGlass, KeyID: rec.BreakGlassID, Serial: store.FirstRecipientSerial, Recipient: rec.BreakGlassRecipient}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Fatal("none of the keys is the owner key the record names")
 }
 
 func TestTheCheckAfterwardsCatchesOtherKeysInTheFolder(t *testing.T) {
@@ -931,6 +971,72 @@ func TestTheCheckAfterwardsCatchesAFolderWithTheRightIdentityAndOtherSigningKey(
 	}
 	if err := s.verify(ctx, f.where()); !errors.Is(err, ErrCheckFailed) {
 		t.Fatalf("a folder with another signing key gave %v", err)
+	}
+}
+
+// The owner's signatures on the recovery and break-glass keys must check with the
+// owner's key as the folder holds it. The rows of the keys are right here, so only
+// the check of the records can notice.
+func TestTheCheckAfterwardsCatchesRecordsThatDoNotCheck(t *testing.T) {
+	stranger, err := crypto.NewSigningKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stranger.Destroy)
+	for name, damage := range map[string]func(t *testing.T, f *fixture, s *Setup){
+		"the records are gone": func(t *testing.T, f *fixture, _ *Setup) {
+			if _, err := f.raw().Exec(`DELETE FROM recipient_records`); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the recovery record is signed by another key": func(t *testing.T, f *fixture, s *Setup) {
+			sig, err := crypto.SignRecipientRecord(stranger, crypto.RecipientRecord{
+				Role: crypto.RoleRecovery, KeyID: s.record.RecoveryID, Serial: store.FirstRecipientSerial, Recipient: s.record.RecoveryRecipient})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.raw().Exec(`UPDATE recipient_records SET signature = ? WHERE role = 1`, sig); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the break-glass record is signed by another key": func(t *testing.T, f *fixture, s *Setup) {
+			sig, err := crypto.SignRecipientRecord(stranger, crypto.RecipientRecord{
+				Role: crypto.RoleBreakGlass, KeyID: s.record.BreakGlassID, Serial: store.FirstRecipientSerial, Recipient: s.record.BreakGlassRecipient})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.raw().Exec(`UPDATE recipient_records SET signature = ? WHERE role = 2`, sig); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"the break-glass record is a newer one": func(t *testing.T, f *fixture, s *Setup) {
+			if _, err := f.raw().Exec(`UPDATE recipient_records SET serial = 2 WHERE role = 2`); err != nil {
+				t.Fatal(err)
+			}
+		},
+		// A record the owner really signed, of a higher serial for the very same
+		// key: it is the current one, and it is not the record this setup made.
+		"a newer record that the owner signed": func(t *testing.T, f *fixture, s *Setup) {
+			sig, err := crypto.SignRecipientRecord(s.owner.Signing, crypto.RecipientRecord{
+				Role: crypto.RoleRecovery, KeyID: s.record.RecoveryID, Serial: 2, Recipient: s.record.RecoveryRecipient})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.raw().Exec(`INSERT INTO recipient_records (role, serial, key_id, signature) VALUES (1, 2, ?, ?)`, s.record.RecoveryID[:], sig); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		f := newFixture(t)
+		ctx := context.Background()
+		s := confirmedSetup(t)
+		if err := s.Keep(ctx, f.where()); err != nil {
+			t.Fatal(err)
+		}
+		damage(t, f, s)
+		if err := s.verify(ctx, f.where()); !errors.Is(err, ErrCheckFailed) {
+			t.Errorf("%s: the check gave %v", name, err)
+		}
 	}
 }
 
