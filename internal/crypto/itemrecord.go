@@ -134,3 +134,41 @@ func VerifyItemRecord(key VerifyingKey, r ItemRecord, signature []byte) error {
 	}
 	return Verify(key, PurposeItem, msg, signature)
 }
+
+// ItemDigestSize is the size of an [ItemDigest], in bytes.
+const ItemDigestSize = sha512.Size
+
+// ItemDigest names one version of an item, the way a device remembers it: it is
+// the SHA-512 hash of a fixed label and the bytes that the owner signs for the
+// version, so it covers the item, the number, the time and every byte of the
+// sealed value and metadata. See [ItemRecordDigest].
+type ItemDigest [ItemDigestSize]byte
+
+// itemDigestDomain is the label in front of the bytes of an [ItemDigest], so that
+// the hash means one thing only and no other hash of these bytes can stand in for
+// it.
+const itemDigestDomain = "q-coffer/v1/item-seen\x00"
+
+// ItemRecordDigest returns the digest of a version of an item: SHA-512 of a fixed
+// label and the signed bytes of the record, the signature left out. A device
+// that checked a version with [VerifyItemRecord] keeps it, with the number, to
+// know the version again: the same number with another digest is another
+// version, which the owner signed twice or the vault made up, and a signature is
+// not in it so that signing the same record twice gives one digest.
+//
+// It refuses a record without an item id, with a number below 1 or a negative
+// time ([ErrBadItemRecord]). It does not look into the sealed messages and it
+// does not check a signature: call it on what [VerifyItemRecord] accepted. It is
+// safe for concurrent use.
+func ItemRecordDigest(r ItemRecord) (ItemDigest, error) {
+	msg, err := r.encode()
+	if err != nil {
+		return ItemDigest{}, err
+	}
+	h := sha512.New()
+	h.Write([]byte(itemDigestDomain))
+	h.Write(msg)
+	var out ItemDigest
+	h.Sum(out[:0])
+	return out, nil
+}
