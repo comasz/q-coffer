@@ -252,7 +252,8 @@ func TestAVaultThatHidesTheRemovalIsNoticedByLs(t *testing.T) {
 		t.Errorf("stdout:\n%s", out)
 	}
 	// And a vault in that state takes no removal and no secret.
-	if code, _, errOut := f.rm(t, "OTHER_NAME"); code != 1 || !strings.Contains(errOut, "do not match what this computer has seen") {
+	if code, _, errOut := f.rm(t, "OTHER_NAME"); code != 1 || !strings.Contains(errOut, "do not match what this computer has seen") ||
+		!strings.Contains(errOut, "so nothing was changed") || strings.Contains(errOut, "nothing was added") {
 		t.Errorf("rm: exit %d: %q", code, errOut)
 	}
 	if code, _, _ := f.add(t, "NEW_NAME", "test-value-new"); code != 1 {

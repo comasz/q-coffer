@@ -31,8 +31,8 @@ var (
 	ErrNameUsed = errors.New("a secret with this name exists already")
 	// ErrVaultUnreadable means the vault holds something that could not be read
 	// as the owner's, or that does not match what this computer has seen of it, so
-	// no new secret was added: the new name could not be checked against it.
-	ErrVaultUnreadable = errors.New("the vault holds secrets that could not be read as yours, or that do not match what this computer has seen, so nothing was added; list them to see which")
+	// nothing was added or removed: a name could not be checked against it.
+	ErrVaultUnreadable = errors.New("the vault holds secrets that could not be read as yours, or that do not match what this computer has seen, so nothing was changed; list them to see which")
 	// ErrItemGone means the vault does not show a secret that this computer has
 	// seen in it: it was removed from the vault's file, or the vault was restored
 	// from a copy that is older than the secret.
