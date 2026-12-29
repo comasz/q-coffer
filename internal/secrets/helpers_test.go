@@ -12,6 +12,7 @@ import (
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keys"
+	"github.com/comasz/q-coffer/internal/seen"
 	"github.com/comasz/q-coffer/internal/store"
 	_ "modernc.org/sqlite" // the driver the vault uses, for the tests that damage the file
 )
@@ -41,6 +42,10 @@ type fixture struct {
 	owner    *keys.Owner
 	recovery *crypto.Identity
 	sess     *Session
+	// seenDir is the folder of what this computer has seen of the vault, and mem
+	// the memory the session was given.
+	seenDir string
+	mem     *seen.Memory
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -86,7 +91,8 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(owner.Destroy)
-	f := &fixture{t: t, path: path, st: st, owner: owner, recovery: recovery}
+	f := &fixture{t: t, path: path, st: st, owner: owner, recovery: recovery, seenDir: filepath.Join(root, "owner", seen.FolderName)}
+	f.mem = f.openMemory()
 	f.sess = f.session(owner)
 	return f
 }
@@ -95,12 +101,31 @@ func newFixture(t *testing.T) *fixture {
 // clock fixed.
 func (f *fixture) session(owner *keys.Owner) *Session {
 	f.t.Helper()
-	s, err := NewSession(f.st, owner, testLimits)
+	s, err := NewSession(f.st, owner, testLimits, f.mem)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	s.now = func() time.Time { return fixedNow }
 	return s
+}
+
+// openMemory opens what this computer has seen of the vault, from its folder.
+func (f *fixture) openMemory() *seen.Memory {
+	f.t.Helper()
+	m, err := seen.Open(f.seenDir)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return m
+}
+
+// anotherCommand is a new session over the same vault, the same keys and the
+// same folder of what was seen, as the next command of the owner would be.
+func (f *fixture) anotherCommand() *Session {
+	f.t.Helper()
+	f.mem = f.openMemory()
+	f.sess = f.session(f.owner)
+	return f.sess
 }
 
 // add adds a secret and fails the test if it was not kept.

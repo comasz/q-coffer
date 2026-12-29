@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keys"
 	"github.com/comasz/q-coffer/internal/secrets"
+	"github.com/comasz/q-coffer/internal/seen"
 	"github.com/comasz/q-coffer/internal/settings"
 	"github.com/comasz/q-coffer/internal/store"
 )
@@ -104,6 +106,13 @@ func ownerSession(ctx context.Context, vault, keysDir string, cfg settings.Setti
 		}
 		return nil, nil, fmt.Errorf("the owner keys in %s do not open: %w", path, err)
 	}
+	// What this computer has seen of the vault is kept beside the keys, never in
+	// the vault, which is the party that could show less than it did.
+	mem, err := seen.Open(filepath.Join(path, seen.FolderName))
+	if err != nil {
+		owner.Destroy()
+		return nil, nil, err
+	}
 	st, err := store.Open(ctx, vault, store.Options{BusyTimeout: cfg.Store.BusyTimeout.D()})
 	if err != nil {
 		owner.Destroy()
@@ -113,7 +122,7 @@ func ownerSession(ctx context.Context, vault, keysDir string, cfg settings.Setti
 		_ = st.Close()
 		owner.Destroy()
 	}
-	sess, err := secrets.NewSession(st, owner, itemLimits(cfg))
+	sess, err := secrets.NewSession(st, owner, itemLimits(cfg), mem)
 	if err != nil {
 		closeAll()
 		return nil, nil, err

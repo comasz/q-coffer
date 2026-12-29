@@ -10,6 +10,7 @@ import (
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keys"
+	"github.com/comasz/q-coffer/internal/seen"
 	"github.com/comasz/q-coffer/internal/store"
 )
 
@@ -28,17 +29,28 @@ var (
 	// ErrNameUsed means another secret has this name already.
 	ErrNameUsed = errors.New("a secret with this name exists already")
 	// ErrVaultUnreadable means the vault holds something that could not be read
-	// as the owner's, so no new secret was added: the new name could not be
-	// checked against it.
-	ErrVaultUnreadable = errors.New("the vault holds secrets that could not be read, so nothing was added; list them to see which")
+	// as the owner's, or that does not match what this computer has seen of it, so
+	// no new secret was added: the new name could not be checked against it.
+	ErrVaultUnreadable = errors.New("the vault holds secrets that could not be read as yours, or that do not match what this computer has seen, so nothing was added; list them to see which")
+	// ErrItemGone means the vault does not show a secret that this computer has
+	// seen in it: it was removed from the vault's file, or the vault was restored
+	// from a copy that is older than the secret.
+	ErrItemGone = errors.New("the vault no longer shows a secret that this computer has seen in it: it was removed from the vault, or the vault was restored from an older copy")
+	// ErrNotRemembered means this computer could not write down what the vault
+	// shows. What was read is not to be relied on, because the next look could not
+	// tell an older vault from this one, and nothing is carried on with as if it
+	// were remembered.
+	ErrNotRemembered = errors.New("this computer could not write down what the vault shows, so it would not notice an older vault later")
 	// ErrNotSealedRight means what was just sealed did not open again, and was
 	// not sent to the vault.
 	ErrNotSealedRight = errors.New("what was sealed did not open again with your owner key, so nothing was stored")
 )
 
 // Session is the owner's device working with one vault: the owner's private keys
-// from this device's keys folder, and the vault's store. It seals, signs and
-// opens; the store keeps what it is given and checks the signatures again.
+// from this device's keys folder, the vault's store, and what this device has
+// seen of the vault. It seals, signs and opens; the store keeps what it is given
+// and checks the signatures again; the memory notices a vault that shows less
+// than it did.
 //
 // A Session is for one command at a time. A name is checked against the names in
 // the vault before a secret is added, and nothing stops a second command from
@@ -47,21 +59,25 @@ type Session struct {
 	st    *store.Store
 	owner *keys.Owner
 	lim   store.ItemLimits
+	mem   *seen.Memory
 	// now is the clock; it is a field so that a test can fix it.
 	now func() time.Time
 }
 
 // NewSession makes a session. owner must be the keys of the vault's owner, as
-// [keys.Dir.LoadOwner] returns them from this device's folder, and lim the
-// limits from the settings; the caller keeps owning both.
-func NewSession(st *store.Store, owner *keys.Owner, lim store.ItemLimits) (*Session, error) {
-	if st == nil || owner == nil || owner.Identity == nil || owner.Signing == nil {
-		return nil, errors.New("a session needs a vault and the owner's keys")
+// [keys.Dir.LoadOwner] returns them from this device's folder, lim the limits
+// from the settings, and mem what this device has seen of the vault, which lives
+// beside the owner's keys and never in the vault; the caller keeps owning all
+// three. A session with no memory is refused, because a reader that remembers
+// nothing cannot notice a vault that shows less than it did.
+func NewSession(st *store.Store, owner *keys.Owner, lim store.ItemLimits, mem *seen.Memory) (*Session, error) {
+	if st == nil || owner == nil || owner.Identity == nil || owner.Signing == nil || mem == nil {
+		return nil, errors.New("a session needs a vault, the owner's keys and what this computer has seen of the vault")
 	}
 	if lim.Value.MaxSealedSize() == 0 || lim.Metadata.MaxSealedSize() == 0 {
 		return nil, crypto.ErrBadLimits
 	}
-	return &Session{st: st, owner: owner, lim: lim, now: time.Now}, nil
+	return &Session{st: st, owner: owner, lim: lim, mem: mem, now: time.Now}, nil
 }
 
 // seal is [crypto.Seal]; a test replaces it to see what a session does when
@@ -122,6 +138,10 @@ type Added struct {
 	At time.Time
 	// Recovery is the recovery key it was sealed to besides the owner's key.
 	Recovery crypto.Recipient
+	// FirstLook is true when this computer had seen nothing of the vault before
+	// this command, and the vault already held secrets: it took what the vault
+	// showed as its starting point, on trust (see [Listing.FirstLook]).
+	FirstLook bool
 }
 
 // Add seals a new secret, signs it and keeps it in the vault, as a new item with
@@ -138,6 +158,10 @@ type Added struct {
 // that cannot be kept is [ErrBadName] or [ErrBadNote]. A value or a note that
 // does not fit the limits is [crypto.ErrTooLarge]. What was sealed is opened once
 // more before it is sent, and a message that does not open is [ErrNotSealedRight].
+//
+// A secret that was kept is written down in what this computer has seen. If that
+// cannot be done the secret is in the vault all the same: Add returns it, with an
+// error that satisfies [ErrNotRemembered], so that a caller says both.
 //
 // Add does not change value and does not keep it; the caller erases it.
 func (s *Session) Add(ctx context.Context, name, note string, value []byte) (Added, error) {
@@ -182,9 +206,10 @@ func (s *Session) Add(ctx context.Context, name, note string, value []byte) (Add
 		return Added{}, err
 	}
 	at := s.now().UTC().Truncate(time.Second)
-	sig, err := crypto.SignItemRecord(s.owner.Signing, crypto.ItemRecord{
+	rec := crypto.ItemRecord{
 		ItemID: [crypto.ItemIDSize]byte(id), Number: 1, CreatedAt: at.Unix(), Value: sealedValue, Metadata: sealedMeta,
-	})
+	}
+	sig, err := crypto.SignItemRecord(s.owner.Signing, rec)
 	if err != nil {
 		return Added{}, err
 	}
@@ -194,7 +219,32 @@ func (s *Session) Add(ctx context.Context, name, note string, value []byte) (Add
 	if err != nil {
 		return Added{}, fmt.Errorf("the secret could not be kept: %w", err)
 	}
-	return Added{ID: id, Version: 1, At: at, Recovery: to.Recovery}, nil
+	added := Added{ID: id, Version: 1, At: at, Recovery: to.Recovery, FirstLook: list.FirstLook}
+	// Only now, that the vault has it: a version that the vault never got must not
+	// be one it is later blamed for not showing.
+	if err := s.remember(rec); err != nil {
+		return added, fmt.Errorf("the secret was kept in the vault, but %w", err)
+	}
+	return added, nil
+}
+
+// remember writes down a version that the owner signed or that was checked with
+// the owner's signature, in what this computer has seen. It returns an error that
+// satisfies [ErrNotRemembered] if that cannot be done, [seen.ErrRolledBack] if the
+// version is older than one seen and [seen.ErrForked] if it is another version
+// under a number that was seen.
+func (s *Session) remember(rec crypto.ItemRecord) error {
+	digest, err := crypto.ItemRecordDigest(rec)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNotRemembered, err)
+	}
+	if err := s.mem.Observe(rec.ItemID, rec.Number, digest); err != nil {
+		if errors.Is(err, seen.ErrRolledBack) || errors.Is(err, seen.ErrForked) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", ErrNotRemembered, err)
+	}
+	return nil
 }
 
 // sealChecked seals plaintext and opens the result with the owner's key before
@@ -236,6 +286,11 @@ type Problem struct {
 type Listing struct {
 	Entries  []Entry
 	Problems []Problem
+	// FirstLook is true when this computer had seen nothing of the vault before
+	// this command and the vault holds secrets: what it shows now was taken as the
+	// starting point, on trust. A vault that was already rolled back at this moment
+	// is not noticed; every later look is compared with this one.
+	FirstLook bool
 }
 
 // List reads every secret's newest version through the owner's verifying key
@@ -243,12 +298,19 @@ type Listing struct {
 // The entries are in the order of their names, then ids. A secret whose
 // signature is wrong, whose name does not open, or whose name is not in the form
 // this program writes is put in Problems and does not stop the others from being
-// listed. It returns an error only if the vault is not this owner's
-// ([ErrWrongVault]) or its list of secrets could not be read at all.
+// listed.
 //
-// An older version of a secret that the vault shows again, with its own valid
-// signature, is not noticed here: that needs the newest number the owner has
-// seen, which is not kept yet.
+// Each version that checks out is compared with what this computer has seen of
+// the secret, and written down if it is newer. A vault that shows an older
+// version than was seen ([seen.ErrRolledBack]), another version under a number
+// that was seen ([seen.ErrForked]), or no secret where one was seen
+// ([ErrItemGone]) is a Problem too, and that secret is not in Entries: it is not
+// to be used, because its value may be one that the owner has since replaced.
+//
+// It returns an error if the vault is not this owner's ([ErrWrongVault]), if its
+// list of secrets could not be read at all, or if what the vault shows could not
+// be written down ([ErrNotRemembered]): then nothing is listed, because a list
+// that cannot be remembered would let an older vault pass at the next look.
 func (s *Session) List(ctx context.Context) (Listing, error) {
 	if err := CheckOwner(ctx, s.st, s.owner); err != nil {
 		return Listing{}, err
@@ -257,17 +319,34 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 	if err != nil {
 		return Listing{}, err
 	}
-	var out Listing
+	out := Listing{FirstLook: s.mem.Len() == 0 && len(items) > 0}
+	present := make(map[seen.ID]bool, len(items))
 	for _, it := range items {
 		if err := ctx.Err(); err != nil {
 			return Listing{}, err
 		}
+		present[seen.ID(it.ID)] = true
 		e, _, err := s.read(ctx, it.ID, false)
+		if errors.Is(err, ErrNotRemembered) {
+			return Listing{}, err
+		}
 		if err != nil {
 			out.Problems = append(out.Problems, Problem{ID: it.ID, Err: err})
 			continue
 		}
 		out.Entries = append(out.Entries, e)
+	}
+	// What was seen and is not shown now. The ones seen for the first time in this
+	// call are in the list, so they are not here.
+	for _, id := range s.mem.IDs() {
+		if present[id] {
+			continue
+		}
+		v, _ := s.mem.Highest(id)
+		out.Problems = append(out.Problems, Problem{
+			ID:  store.ID(id),
+			Err: fmt.Errorf("%w (this computer has seen version %d of it)", ErrItemGone, v.Number),
+		})
 	}
 	sort.Slice(out.Entries, func(i, j int) bool {
 		a, b := out.Entries[i], out.Entries[j]
@@ -290,7 +369,13 @@ type Secret struct {
 func (s *Secret) Wipe() { clear(s.Value) }
 
 // Open reads one secret's newest version and opens its value and name with the
-// owner's key. It is [store.ErrNotFound] for an id the vault does not have.
+// owner's key. It is [store.ErrNotFound] for an id the vault does not have, and it
+// refuses, before the value is opened, a version that is older than one this
+// computer has seen ([seen.ErrRolledBack]) or another one under the same number
+// ([seen.ErrForked]): the value of a version that the owner has since replaced may
+// be one that was leaked. A version that checks out is written down as seen, and
+// if that cannot be done the error satisfies [ErrNotRemembered] and no value is
+// returned.
 func (s *Session) Open(ctx context.Context, id store.ID) (Secret, error) {
 	if err := CheckOwner(ctx, s.st, s.owner); err != nil {
 		return Secret{}, err
@@ -302,11 +387,18 @@ func (s *Session) Open(ctx context.Context, id store.ID) (Secret, error) {
 	return Secret{Entry: e, Value: value}, nil
 }
 
-// read gets the newest version of an item, checked with the owner's key, and
-// opens its metadata, and its value if asked.
+// read gets the newest version of an item, checked with the owner's key, compares
+// it with what this computer has seen and writes it down if it is newer, and then
+// opens its metadata, and its value if asked. Nothing is opened of a version that
+// is older than one seen.
 func (s *Session) read(ctx context.Context, id store.ID, withValue bool) (Entry, []byte, error) {
 	v, err := s.st.Latest(ctx, s.owner.VerifyingKey(), id)
 	if err != nil {
+		return Entry{}, nil, err
+	}
+	if err := s.remember(crypto.ItemRecord{
+		ItemID: [crypto.ItemIDSize]byte(id), Number: v.Number, CreatedAt: v.CreatedAt.Unix(), Value: v.Value, Metadata: v.Metadata,
+	}); err != nil {
 		return Entry{}, nil, err
 	}
 	plainMeta, err := crypto.Open(v.Metadata, s.owner.Identity, s.lim.Metadata)
