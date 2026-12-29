@@ -55,6 +55,8 @@ A host is compared after only the letters A to Z are lower-cased. A port, a trai
 
 The settings `grants.default_expiry`, `grants.max_expiry`, `grants.max_hosts` and `grants.max_commands` limit what the owner's device makes. "No expiry" is a choice of its own and a grant with its expiry left out is refused, never read as "forever". What a device accepts is what was signed, so lowering a limit does not void an earlier grant.
 
+**A removed secret has no grants.** The owner's removal of a secret ([Item records](01-crypto-spec.md#item-records)) is the last version of the item, and the vault stores no grant for an item whose newest version is a removal. The grants made before the removal are not withdrawn by it, so every checker that reads an item's newest version before it hands out or uses a value, the server and the helper, must refuse every use if that version is a removal, whatever grants for the item exist. That check is part of the server's and the helper's side, which is not built yet.
+
 What a grant cannot do: a stolen copy is as good as the original for the agent it names until it ends or a newer grant replaces it (and only a checker that has seen the newer one knows). Revoking therefore also removes the agent's access to the ciphertext, and the secret should be rotated.
 
 ## Ways to use a secret
