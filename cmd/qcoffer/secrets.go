@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"text/tabwriter"
 
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keys"
 	"github.com/comasz/q-coffer/internal/secrets"
+	"github.com/comasz/q-coffer/internal/seen"
 	"github.com/comasz/q-coffer/internal/settings"
 	"github.com/comasz/q-coffer/internal/store"
 )
@@ -50,6 +52,14 @@ Lists your secrets by name, with the number of their newest version and when it
 was made. It opens the sealed names with your owner key and checks your signature
 on every secret, so it shows only what you wrote. A secret that does not check
 out is listed as a problem, and the command ends with an error. No value is shown.
+
+It also compares what the vault shows with what this computer has seen of it
+before, kept in the "seen" folder beside your owner keys, and writes down every
+newer version. A vault that shows an older version of a secret than this
+computer has seen, another version under the same number, or no secret where
+there was one, is a problem too: your signature does not show that a version is
+the newest, and this does. If you restored the vault from a copy on purpose,
+"qcoffer seen forget" starts the memory afresh.
 
   --vault FILE   the vault
   --keys-dir DIR the folder of your owner keys (default: "owner" next to the vault)
@@ -104,6 +114,13 @@ func ownerSession(ctx context.Context, vault, keysDir string, cfg settings.Setti
 		}
 		return nil, nil, fmt.Errorf("the owner keys in %s do not open: %w", path, err)
 	}
+	// What this computer has seen of the vault is kept beside the keys, never in
+	// the vault, which is the party that could show less than it did.
+	mem, err := seen.Open(filepath.Join(path, seen.FolderName))
+	if err != nil {
+		owner.Destroy()
+		return nil, nil, fmt.Errorf("%w\nIf it is nothing you did, somebody may have changed the folder %s. To start the memory afresh, on trust, once you are sure: qcoffer seen forget --keys-dir %s", err, filepath.Join(path, seen.FolderName), path)
+	}
 	st, err := store.Open(ctx, vault, store.Options{BusyTimeout: cfg.Store.BusyTimeout.D()})
 	if err != nil {
 		owner.Destroy()
@@ -113,7 +130,7 @@ func ownerSession(ctx context.Context, vault, keysDir string, cfg settings.Setti
 		_ = st.Close()
 		owner.Destroy()
 	}
-	sess, err := secrets.NewSession(st, owner, itemLimits(cfg))
+	sess, err := secrets.NewSession(st, owner, itemLimits(cfg), mem)
 	if err != nil {
 		closeAll()
 		return nil, nil, err
@@ -121,13 +138,27 @@ func ownerSession(ctx context.Context, vault, keysDir string, cfg settings.Setti
 	return sess, closeAll, nil
 }
 
-// vaultAdvice adds what to do about the two errors that mean the vault cannot be
+// vaultAdvice adds what to do about the errors that mean the vault cannot be
 // trusted with a secret.
 func vaultAdvice(err error, vault string) string {
-	if errors.Is(err, secrets.ErrWrongVault) || errors.Is(err, secrets.ErrRecoveryKey) {
+	switch {
+	case errors.Is(err, secrets.ErrWrongVault), errors.Is(err, secrets.ErrRecoveryKey):
 		return fmt.Sprintf("\nRun \"qcoffer keys check --vault %s\" to see what is wrong.", vault)
+	case errors.Is(err, secrets.ErrVaultUnreadable):
+		return fmt.Sprintf("\nRun \"qcoffer ls --vault %s\" to see which.", vault)
+	case errors.Is(err, secrets.ErrNotRemembered):
+		return "\nMake sure the \"" + seen.FolderName + "\" folder next to your owner keys can be written, and run the command again."
 	}
 	return ""
+}
+
+// firstLookNote says to the owner that this computer took what the vault shows
+// as its starting point.
+const firstLookNote = "This computer had not seen this vault's secrets before, so it took what the vault shows now as its starting point.\nFrom now on it will notice a vault that shows an older version of a secret, or one that is missing. A vault that was already\nrolled back before this point cannot be told.\n"
+
+// seenAdvice is what to do when the vault shows less than this computer has seen.
+func seenAdvice(vault string) string {
+	return fmt.Sprintf("If you restored the vault from an older copy on purpose, and know why it is older, run \"qcoffer seen forget --vault %s\": this\ncomputer then takes what the vault shows as its starting point. If you did not, somebody who can change the vault file may be hiding\nnewer versions. Do not use these secrets, and do not add to this vault.", vault)
 }
 
 // sealedTo says who a secret is sealed to, with the recovery key's fingerprint,
@@ -225,13 +256,22 @@ func runAdd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	}
 	defer closeAll()
 	added, err := sess.Add(ctx, name, *note, value)
-	if err != nil {
+	// A secret that was kept but could not be written down is reported as kept,
+	// and as an error.
+	kept := err != nil && !added.ID.IsZero() && errors.Is(err, secrets.ErrNotRemembered)
+	if err != nil && !kept {
 		return fail("%v%s", err, vaultAdvice(err, *vault))
 	}
 	_, _ = fmt.Fprintf(stdout, "Added %s.\n", name)
 	_, _ = fmt.Fprintf(stdout, "  Item:       %s\n", added.ID)
 	_, _ = fmt.Fprintf(stdout, "  Sealed to:  %s\n", sealedTo(added.Recovery))
 	_, _ = fmt.Fprintln(stdout, "              The vault holds only sealed bytes: it never saw the value, the name or the note.")
+	if added.FirstLook {
+		_, _ = fmt.Fprintf(stdout, "\n%s", firstLookNote)
+	}
+	if kept {
+		return fail("%v%s", err, vaultAdvice(err, *vault))
+	}
 	return 0
 }
 
@@ -290,6 +330,9 @@ func runList(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintf(stdout, "There are no secrets in this vault yet. Add one with: qcoffer add NAME --vault %s\n", *vault)
 		return code
 	}
+	if list.FirstLook {
+		_, _ = fmt.Fprintf(stdout, "%s\n", firstLookNote)
+	}
 	if len(list.Entries) > 0 {
 		tw := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 		_, _ = fmt.Fprintln(tw, "NAME\tVERSION\tCHANGED\tITEM")
@@ -299,9 +342,14 @@ func runList(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		_ = tw.Flush()
 	}
 	if len(list.Problems) > 0 {
-		_, _ = fmt.Fprintf(stderr, "\nqcoffer ls: %d secret(s) in this vault could not be read as yours. Do not trust them, and look into how the vault file was changed:\n", len(list.Problems))
+		_, _ = fmt.Fprintf(stderr, "\nqcoffer ls: %d secret(s) in this vault could not be read as yours, or do not match what this computer has seen. Do not trust them, and look into how the vault file was changed:\n", len(list.Problems))
+		older := false
 		for _, p := range list.Problems {
 			_, _ = fmt.Fprintf(stderr, "  item %s: %v\n", p.ID, p.Err)
+			older = older || errors.Is(p.Err, seen.ErrRolledBack) || errors.Is(p.Err, seen.ErrForked) || errors.Is(p.Err, secrets.ErrItemGone)
+		}
+		if older {
+			_, _ = fmt.Fprintf(stderr, "\n%s\n", seenAdvice(*vault))
 		}
 		code = 1
 	}

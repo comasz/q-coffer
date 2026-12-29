@@ -14,6 +14,7 @@ import (
 	"github.com/comasz/q-coffer/internal/crypto"
 	"github.com/comasz/q-coffer/internal/keychain"
 	"github.com/comasz/q-coffer/internal/privatefs"
+	"github.com/comasz/q-coffer/internal/seen"
 )
 
 // The two files that hold the owner's private keys on a device.
@@ -71,6 +72,11 @@ func (o *Owner) Destroy() {
 // ErrKeysExist means the folder already holds an owner's keys. They are never
 // replaced: whatever was sealed to them could not be opened again.
 var ErrKeysExist = errors.New("this folder already holds owner keys, so none were made: they belong to the vault that was set up with them. To set up another vault, give another folder. If a setup stopped half way and you are sure no vault uses these keys, remove the key files yourself")
+
+// ErrMemoryExists means the folder holds what a vault that was set up in it
+// before had seen of that vault. A new vault must not start with it: its first look
+// would find every secret of the old vault missing. It is never removed by a setup.
+var ErrMemoryExists = errors.New("this folder holds what an earlier vault had seen of itself, and a new vault must not start with that")
 
 // Errors of opening keys that are wrapped with the keychain. Like the crypto
 // errors they hold none of the keys, and nothing the keychain said.
@@ -225,6 +231,10 @@ func (d *Dir) kinds() (wrapped, plain bool, err error) {
 	}
 	return wrapped, plain, nil
 }
+
+// HasMemory reports whether the folder holds anything where what this computer has
+// seen of a vault is kept ([seen.FolderName]), whatever it is.
+func (d *Dir) HasMemory() (bool, error) { return d.present(seen.FolderName) }
 
 // HasOwner reports whether any file of an owner's keys is there, whatever it
 // holds.

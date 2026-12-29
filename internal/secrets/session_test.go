@@ -555,7 +555,7 @@ func TestTooFewRecipientsAllowedStopsTheAdd(t *testing.T) {
 	f := newFixture(t)
 	lim := testLimits
 	lim.Value.MaxRecipients = 1
-	s, err := NewSession(f.st, f.owner, lim)
+	s, err := NewSession(f.st, f.owner, lim, f.mem)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,21 +613,21 @@ func TestNoErrorHoldsTheValueTheNameOrTheNote(t *testing.T) {
 
 func TestASessionNeedsAVaultKeysAndLimits(t *testing.T) {
 	f := newFixture(t)
-	if _, err := NewSession(nil, f.owner, testLimits); err == nil {
+	if _, err := NewSession(nil, f.owner, testLimits, f.mem); err == nil {
 		t.Error("no vault")
 	}
-	if _, err := NewSession(f.st, nil, testLimits); err == nil {
+	if _, err := NewSession(f.st, nil, testLimits, f.mem); err == nil {
 		t.Error("no owner")
 	}
-	if _, err := NewSession(f.st, &keys.Owner{}, testLimits); err == nil {
+	if _, err := NewSession(f.st, &keys.Owner{}, testLimits, f.mem); err == nil {
 		t.Error("no keys")
 	}
-	if _, err := NewSession(f.st, f.owner, store.ItemLimits{}); !errors.Is(err, crypto.ErrBadLimits) {
+	if _, err := NewSession(f.st, f.owner, store.ItemLimits{}, f.mem); !errors.Is(err, crypto.ErrBadLimits) {
 		t.Errorf("no limits: %v", err)
 	}
 	lim := testLimits
 	lim.Metadata = crypto.Limits{}
-	if _, err := NewSession(f.st, f.owner, lim); !errors.Is(err, crypto.ErrBadLimits) {
+	if _, err := NewSession(f.st, f.owner, lim, f.mem); !errors.Is(err, crypto.ErrBadLimits) {
 		t.Errorf("no metadata limits: %v", err)
 	}
 }
