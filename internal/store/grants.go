@@ -62,7 +62,8 @@ func (sg SignedGrant) verify(owner crypto.VerifyingKey) error {
 // PutGrant stores a grant the owner made. It is kept only if the owner signed
 // it (owner is the owner's verifying key: ErrUnsigned or ErrBadSignature
 // otherwise), if it is whole (ErrInvalid), if its item is stored (ErrNotFound)
-// and if its serial is above every serial stored for the same agent and item
+// if its item has not been removed by its owner (ErrRemoved) and if its serial
+// is above every serial stored for the same agent and item
 // (ErrConflict). The last rule is what makes a newer grant replace an older one
 // for good: the older rows stay as history, but a grant with a lower or the same
 // serial can never be put back, whoever asks, so the server cannot widen an
@@ -104,6 +105,20 @@ func (s *Store) PutGrant(ctx context.Context, owner crypto.VerifyingKey, sg Sign
 	}
 	if err != nil {
 		return fmt.Errorf("could not store the grant: %w", err)
+	}
+	// A removed item keeps no new access: the owner's removal is the last version
+	// of the item, and a grant made after it could only be used to read what the
+	// owner took away.
+	var latest int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM item_versions WHERE item_id = ?`, g.ItemID[:]).Scan(&latest); err != nil {
+		return fmt.Errorf("could not store the grant: %w", err)
+	}
+	gone, err := newestIsARemoval(ctx, tx, ID(g.ItemID), latest)
+	if err != nil {
+		return fmt.Errorf("could not store the grant: %w", err)
+	}
+	if gone {
+		return ErrRemoved
 	}
 	var newest sql.NullInt64
 	if err := tx.QueryRowContext(ctx,
