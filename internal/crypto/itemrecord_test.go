@@ -59,7 +59,11 @@ func newItemFixture(tb testing.TB) itemFixture {
 // without using the code under test.
 func modelRecord(r ItemRecord) []byte {
 	var b []byte
-	b = append(b, 1, 1)
+	kind := byte(1)
+	if r.Removed {
+		kind = 6
+	}
+	b = append(b, 1, kind)
 	b = append(b, r.ItemID[:]...)
 	b = binary.BigEndian.AppendUint64(b, uint64(r.Number))    //nolint:gosec // checked to be 1 or more
 	b = binary.BigEndian.AppendUint64(b, uint64(r.CreatedAt)) //nolint:gosec // checked to be 0 or more
@@ -124,6 +128,7 @@ func TestTwoDifferentItemRecordsNeverShareBytes(t *testing.T) {
 		"value":                  func(r ItemRecord) ItemRecord { r.Value = other; return r },
 		"metadata":               func(r ItemRecord) ItemRecord { r.Metadata = other; return r },
 		"value and name swapped": func(r ItemRecord) ItemRecord { r.Value, r.Metadata = r.Metadata, r.Value; return r },
+		"removed":                func(r ItemRecord) ItemRecord { r.Removed = true; return r },
 		// The bytes of the two blobs run together in a record that writes them
 		// one after the other without lengths. Here they must stay apart.
 		"a byte moves from the value to the name": func(r ItemRecord) ItemRecord {
@@ -394,9 +399,18 @@ func FuzzVerifyItemRecord(f *testing.F) {
 	}
 	r := fx.record
 	add := func(id []byte, number int, at int64, value, metadata, sig []byte) {
-		f.Add(id, number, at, value, metadata, sig)
+		f.Add(id, number, at, value, metadata, sig, false)
 	}
 	add(r.ItemID[:], r.Number, r.CreatedAt, r.Value, r.Metadata, fx.sig)
+	// The same record read as a removal, and a removal's own signature.
+	f.Add(r.ItemID[:], r.Number, r.CreatedAt, r.Value, r.Metadata, fx.sig, true)
+	gone := with(r, func(r *ItemRecord) { r.Removed = true })
+	goneSig, err := SignItemRecord(fx.key, gone)
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(r.ItemID[:], r.Number, r.CreatedAt, r.Value, r.Metadata, goneSig, true)
+	f.Add(r.ItemID[:], r.Number, r.CreatedAt, r.Value, r.Metadata, goneSig, false)
 	add(r.ItemID[:], r.Number+1, r.CreatedAt, r.Value, r.Metadata, fx.sig)
 	add(r.ItemID[:], r.Number, r.CreatedAt, r.Metadata, r.Value, fx.sig)
 	add(r.ItemID[:], r.Number, r.CreatedAt, r.Value, r.Metadata, fx.sig[:len(fx.sig)-1])
@@ -406,10 +420,10 @@ func FuzzVerifyItemRecord(f *testing.F) {
 	add(make([]byte, ItemIDSize), r.Number, r.CreatedAt, r.Value, r.Metadata, fx.sig)
 	add(nil, 0, 0, nil, nil, nil)
 
-	f.Fuzz(func(t *testing.T, id []byte, number int, at int64, value, metadata, sig []byte) {
+	f.Fuzz(func(t *testing.T, id []byte, number int, at int64, value, metadata, sig []byte, removed bool) {
 		var rec ItemRecord
 		copy(rec.ItemID[:], id)
-		rec.Number, rec.CreatedAt, rec.Value, rec.Metadata = number, at, value, metadata
+		rec.Number, rec.CreatedAt, rec.Value, rec.Metadata, rec.Removed = number, at, value, metadata, removed
 		err := VerifyItemRecord(pub, rec, sig)
 
 		// The model: the fields are complete, and the signature is a good
@@ -423,10 +437,14 @@ func FuzzVerifyItemRecord(f *testing.F) {
 		if err != nil {
 			requireOneOf(t, err, recordErrors)
 		}
-		// Only the record that was signed is accepted.
+		// Only a record that was signed is accepted: the live one, or the removal
+		// of it, and each only as what it was signed as.
 		if err == nil && (!bytes.Equal(value, fx.record.Value) || !bytes.Equal(metadata, fx.record.Metadata) ||
 			number != fx.record.Number || at != fx.record.CreatedAt || rec.ItemID != fx.record.ItemID) {
 			t.Fatal("a record that was never signed was accepted")
+		}
+		if err == nil && !removed && !bytes.Equal(sig, fx.sig) {
+			t.Fatal("a signature that is not the live record's was accepted as a live version")
 		}
 	})
 }
