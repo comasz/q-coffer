@@ -45,7 +45,8 @@ These restate [SECURITY_MODEL.md](../SECURITY_MODEL.md) for people writing code.
 | `internal/keys` | Making and storing identities: the owner's keys, wrapped with a key in the OS keychain or in plain files, the recovery kit, the setup of a new vault |
 | `internal/keychain` | The OS keychain behind a small interface (the library that talks to it is named here only); `keychaintest` has one in memory for tests |
 | `internal/privatefs` | The file operations that private key files need, shared by the owner's keys and the server's keys: a private folder, whole files linked into place, the folder flushed, plain files only |
-| `internal/secrets` | The owner's side of keeping secrets: sealing a new secret to the owner and the recovery key, signing it, listing and opening what the vault holds through the owner's own keys (the vault is never trusted for them) |
+| `internal/secrets` | The owner's side of keeping secrets: sealing a new secret to the owner and the recovery key, signing it, listing and opening what the vault holds through the owner's own keys (the vault is never trusted for them), and checking every version against what this computer has seen of the vault |
+| `internal/seen` | What the owner's device remembers of the vault: the newest version it has checked of each secret, one small file each in a private folder beside the owner's keys, so that a vault that shows an older version is noticed (no name, no note, no value, and no cryptography of its own) |
 | `internal/store` | SQLite storage of ciphertext, public keys and signed records |
 | `internal/vault` | Items, versions, grants and their rules |
 | `internal/audit` | The hash-chained, signed audit log |
