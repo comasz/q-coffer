@@ -189,3 +189,15 @@ func sealTo(t *testing.T, plain string, lim crypto.Limits, to ...crypto.Recipien
 	}
 	return b
 }
+
+// breakTheMemory makes the folder of what this computer has seen unwritable, as
+// a full or a changed disk would: a file takes the folder's place.
+func breakTheMemory(t *testing.T, f *fixture) {
+	t.Helper()
+	if err := os.RemoveAll(f.seenDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.seenDir, []byte("a file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}

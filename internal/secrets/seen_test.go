@@ -80,6 +80,7 @@ func digestOf(t *testing.T, v store.Version) crypto.ItemDigest {
 	t.Helper()
 	d, err := crypto.ItemRecordDigest(crypto.ItemRecord{
 		ItemID: [crypto.ItemIDSize]byte(v.ItemID), Number: v.Number, CreatedAt: v.CreatedAt.Unix(), Value: v.Value, Metadata: v.Metadata,
+		Removed: v.Removed,
 	})
 	if err != nil {
 		t.Fatal(err)

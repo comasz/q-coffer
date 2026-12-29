@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
@@ -44,6 +45,15 @@ var (
 	// ErrNotSealedRight means what was just sealed did not open again, and was
 	// not sent to the vault.
 	ErrNotSealedRight = errors.New("what was sealed did not open again with your owner key, so nothing was stored")
+	// ErrNoSuchSecret means no secret has the name that was given. Names are
+	// compared byte for byte: a different case or an added space is another name.
+	ErrNoSuchSecret = errors.New("there is no secret with this name: names must match exactly, and \"qcoffer ls\" shows them")
+	// ErrNameAmbiguous means two or more secrets have the name that was given, so
+	// none was touched: the one the owner meant cannot be told from the others.
+	ErrNameAmbiguous = errors.New("more than one secret has this name, so none was removed")
+	// ErrRemoved means the secret was removed by its owner: its newest version is
+	// the owner's signed removal of it. Its value is not opened.
+	ErrRemoved = errors.New("this secret was removed")
 )
 
 // Session is the owner's device working with one vault: the owner's private keys
@@ -228,6 +238,121 @@ func (s *Session) Add(ctx context.Context, name, note string, value []byte) (Add
 	return added, nil
 }
 
+// Removal says what [Session.Remove] did.
+type Removal struct {
+	// ID is the item that was removed.
+	ID store.ID
+	// Name is the name it had.
+	Name string
+	// Version is the number of the version that is the removal: one more than the
+	// newest the secret had.
+	Version int
+	// At is when it was removed, as signed.
+	At time.Time
+	// FirstLook is true when this computer had seen nothing of the vault before
+	// this command, and the vault already held secrets (see [Listing.FirstLook]).
+	FirstLook bool
+}
+
+// Remove takes the secret with this name away from the owner's list, for good: it
+// signs the owner's removal of the item as its next version and gives it to the
+// vault. A removal is a version like any other, and the last the item gets, so
+// that this computer writes it down like one, and a vault that hides it, to show
+// the secret as if it were still there, is caught as a vault that shows an older
+// version than was seen. Nothing in the vault is trusted to delete: a secret is
+// gone for the owner only because the owner signed that it is.
+//
+// The secret's earlier versions stay in the vault as they were, sealed to the
+// owner and the recovery key, and the removal does not erase a byte of them: it
+// hides the secret, and a value that others may have seen has to be replaced where
+// it is used. The removal itself holds a sealed empty value and an empty sealed
+// name, to the owner and the recovery key like any version, and nothing that a
+// reader could use.
+//
+// The name is matched byte for byte. Nothing is removed if no secret has it
+// ([ErrNoSuchSecret]), if two or more do ([ErrNameAmbiguous]), if the vault is
+// not this owner's ([ErrWrongVault]), if its recovery key is not the one the owner
+// signed ([ErrRecoveryKey]), or if the vault holds something that cannot be read
+// as the owner's or that does not match what this computer has seen, because the
+// secret meant could then not be told from it ([ErrVaultUnreadable]). A secret
+// that changed in the vault between the look and the removal, because another
+// device got there first, is not removed (the error satisfies [store.ErrConflict]),
+// and one that was removed meanwhile is [ErrRemoved].
+//
+// A removal that was kept is written down as seen. If that cannot be done it is in
+// the vault all the same: Remove returns it, with an error that satisfies
+// [ErrNotRemembered].
+func (s *Session) Remove(ctx context.Context, name string) (Removal, error) {
+	if err := checkName(name); err != nil {
+		return Removal{}, err
+	}
+	to, err := s.Recipients(ctx)
+	if err != nil {
+		return Removal{}, err
+	}
+	list, err := s.List(ctx)
+	if err != nil {
+		return Removal{}, err
+	}
+	if len(list.Problems) > 0 {
+		return Removal{}, ErrVaultUnreadable
+	}
+	var found []Entry
+	for _, e := range list.Entries {
+		if e.Name == name {
+			found = append(found, e)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return Removal{}, ErrNoSuchSecret
+	case 1:
+	default:
+		ids := make([]string, len(found))
+		for i, e := range found {
+			ids[i] = e.ID.String()
+		}
+		return Removal{}, fmt.Errorf("%w (items %s)", ErrNameAmbiguous, strings.Join(ids, ", "))
+	}
+	target := found[0]
+
+	recipients := []crypto.Recipient{s.owner.Recipient(), to.Recovery}
+	sealedValue, err := s.sealChecked(nil, recipients, s.lim.Value)
+	if err != nil {
+		return Removal{}, err
+	}
+	sealedMeta, err := s.sealChecked(nil, recipients, s.lim.Metadata)
+	if err != nil {
+		return Removal{}, err
+	}
+	at := s.now().UTC().Truncate(time.Second)
+	rec := crypto.ItemRecord{
+		ItemID: [crypto.ItemIDSize]byte(target.ID), Number: target.Version + 1, CreatedAt: at.Unix(),
+		Value: sealedValue, Metadata: sealedMeta, Removed: true,
+	}
+	sig, err := crypto.SignItemRecord(s.owner.Signing, rec)
+	if err != nil {
+		return Removal{}, err
+	}
+	err = s.st.AddVersion(ctx, s.owner.VerifyingKey(), store.Version{
+		ItemID: target.ID, Number: rec.Number, Value: sealedValue, Metadata: sealedMeta, CreatedAt: at, Signature: sig, Removed: true,
+	}, s.lim)
+	switch {
+	case errors.Is(err, store.ErrRemoved):
+		return Removal{}, fmt.Errorf("%w already, by another command or device", ErrRemoved)
+	case errors.Is(err, store.ErrConflict):
+		return Removal{}, fmt.Errorf("the secret changed in the vault while it was being removed, so nothing was removed; list the secrets and try again: %w", err)
+	case err != nil:
+		return Removal{}, fmt.Errorf("the removal could not be kept: %w", err)
+	}
+	removal := Removal{ID: target.ID, Name: target.Name, Version: rec.Number, At: at, FirstLook: list.FirstLook}
+	// Only now, that the vault has it, as for a new secret.
+	if err := s.remember(rec); err != nil {
+		return removal, fmt.Errorf("the secret was removed in the vault, but %w", err)
+	}
+	return removal, nil
+}
+
 // remember writes down a version that the owner signed or that was checked with
 // the owner's signature, in what this computer has seen. It returns an error that
 // satisfies [ErrNotRemembered] if that cannot be done, [seen.ErrRolledBack] if the
@@ -305,7 +430,8 @@ type Listing struct {
 // version than was seen ([seen.ErrRolledBack]), another version under a number
 // that was seen ([seen.ErrForked]), or no secret where one was seen
 // ([ErrItemGone]) is a Problem too, and that secret is not in Entries: it is not
-// to be used, because its value may be one that the owner has since replaced.
+// to be used, because its value may be one that the owner has since replaced. A
+// secret whose newest version is the owner's removal of it is in neither list.
 //
 // It returns an error if the vault is not this owner's ([ErrWrongVault]), if its
 // list of secrets could not be read at all, or if what the vault shows could not
@@ -329,6 +455,13 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 		e, _, err := s.read(ctx, it.ID, false)
 		if errors.Is(err, ErrNotRemembered) {
 			return Listing{}, err
+		}
+		if errors.Is(err, ErrRemoved) {
+			// The owner removed it, and the newest version is the owner's signed
+			// say so, written down like any other: neither an entry nor a problem. A
+			// vault that hides the removal shows an older version, which the memory
+			// refuses as it refuses any other.
+			continue
 		}
 		if err != nil {
 			out.Problems = append(out.Problems, Problem{ID: it.ID, Err: err})
@@ -375,7 +508,8 @@ func (s *Secret) Wipe() { clear(s.Value) }
 // ([seen.ErrForked]): the value of a version that the owner has since replaced may
 // be one that was leaked. A version that checks out is written down as seen, and
 // if that cannot be done the error satisfies [ErrNotRemembered] and no value is
-// returned.
+// returned. A secret that its owner removed is [ErrRemoved], and nothing of it is
+// opened.
 func (s *Session) Open(ctx context.Context, id store.ID) (Secret, error) {
 	if err := CheckOwner(ctx, s.st, s.owner); err != nil {
 		return Secret{}, err
@@ -390,7 +524,8 @@ func (s *Session) Open(ctx context.Context, id store.ID) (Secret, error) {
 // read gets the newest version of an item, checked with the owner's key, compares
 // it with what this computer has seen and writes it down if it is newer, and then
 // opens its metadata, and its value if asked. Nothing is opened of a version that
-// is older than one seen.
+// is older than one seen, or that is the owner's removal of the item
+// ([ErrRemoved]).
 func (s *Session) read(ctx context.Context, id store.ID, withValue bool) (Entry, []byte, error) {
 	v, err := s.st.Latest(ctx, s.owner.VerifyingKey(), id)
 	if err != nil {
@@ -398,8 +533,14 @@ func (s *Session) read(ctx context.Context, id store.ID, withValue bool) (Entry,
 	}
 	if err := s.remember(crypto.ItemRecord{
 		ItemID: [crypto.ItemIDSize]byte(id), Number: v.Number, CreatedAt: v.CreatedAt.Unix(), Value: v.Value, Metadata: v.Metadata,
+		Removed: v.Removed,
 	}); err != nil {
 		return Entry{}, nil, err
+	}
+	// The owner's removal is the newest version: what it holds is not opened, and
+	// whatever the vault shows in its place is not the secret.
+	if v.Removed {
+		return Entry{}, nil, ErrRemoved
 	}
 	plainMeta, err := crypto.Open(v.Metadata, s.owner.Identity, s.lim.Metadata)
 	if err != nil {
