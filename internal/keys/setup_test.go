@@ -15,6 +15,7 @@ import (
 
 	"github.com/comasz/q-coffer/internal/audit"
 	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/seen"
 	"github.com/comasz/q-coffer/internal/store"
 	_ "modernc.org/sqlite" // the driver the vault uses, for the tests that damage the file
 )
@@ -477,6 +478,66 @@ func TestAVaultThatIsSetUpIsRefusedBeforeAnythingIsWritten(t *testing.T) {
 	owners, err := f.st.PublicKeys(ctx, store.KeyOwner)
 	if err != nil || len(owners) != 1 || owners[0].ID != first.record.OwnerID {
 		t.Fatalf("the owner changed: %v %v", owners, err)
+	}
+}
+
+// What an earlier vault had seen of itself belongs to that vault. A new vault that
+// started with it would find every secret of the old one missing, so a setup stops,
+// and nothing is written; it takes forgetting, which is the owner's to do, to go on.
+func TestAFolderThatHoldsAnEarlierMemoryIsRefusedBeforeAnythingIsWritten(t *testing.T) {
+	ctx := context.Background()
+	for name, make := range map[string]func(t *testing.T, path string){
+		"a file in the folder": func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(path, "0102030405060708090a0b0c0d0e0f10-2"), []byte("test-not-a-real-file"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"an empty folder": func(t *testing.T, path string) {
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a file in the place of the folder": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("test-not-a-real-file"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			path := filepath.Join(f.dir.Path(), seen.FolderName)
+			make(t, path)
+			if err := f.where().CheckFree(ctx); !errors.Is(err, ErrMemoryExists) {
+				t.Fatalf("CheckFree: %v", err)
+			}
+			s := confirmedSetup(t)
+			if err := s.Keep(ctx, f.where()); !errors.Is(err, ErrMemoryExists) {
+				t.Fatalf("Keep: %v", err)
+			}
+			if has, err := f.dir.HasOwner(); err != nil || has {
+				t.Errorf("a refused setup left owner keys: %v, %v", has, err)
+			}
+			if got, _ := f.st.PublicKeys(ctx, store.KeyOwner); len(got) != 0 {
+				t.Error("a refused setup stored an owner key")
+			}
+			if n := len(f.entries()); n != 0 {
+				t.Errorf("a refused setup wrote %d audit entries", n)
+			}
+			if KeepsTheKit(ErrMemoryExists) {
+				t.Error("a refused setup would keep the kit")
+			}
+			// Forgetting is what the owner does; then the folder is free.
+			_, _ = seen.Forget(path) // a file in the folder's place is for the owner to remove
+			if err := os.RemoveAll(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.where().CheckFree(ctx); err != nil {
+				t.Errorf("after forgetting: %v", err)
+			}
+		})
 	}
 }
 
@@ -1208,6 +1269,7 @@ func TestTheKitIsKeptWheneverTheVaultHoldsOrMayHoldTheSetup(t *testing.T) {
 		"the outcome is unknown, wrapped":        {fmt.Errorf("%w: and more %w", ErrUnknownOutcome, errors.New("x")), true},
 		"the kit was not confirmed":              {ErrNotConfirmed, false},
 		"keys were there already":                {ErrKeysExist, false},
+		"an earlier memory was there":            {ErrMemoryExists, false},
 		"the vault was set up already":           {store.ErrAlreadySetUp, false},
 		"the vault refused":                      {errors.New("the vault would not take it"), false},
 		"no error":                               {nil, false},

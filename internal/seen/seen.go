@@ -317,7 +317,8 @@ func (m *Memory) ensureFolder() error {
 }
 
 // prune removes the files of the item's versions below number. It is for tidiness
-// only: the highest number counts, and a file that cannot be removed is left.
+// only: the highest number counts, so a file that cannot be removed is left
+// where it is and changes nothing, and is not tried again.
 func (m *Memory) prune(id ID, number int) {
 	kept := m.onDisk[id][:0]
 	for _, n := range m.onDisk[id] {
@@ -325,9 +326,7 @@ func (m *Memory) prune(id ID, number int) {
 			kept = append(kept, n)
 			continue
 		}
-		if err := os.Remove(filepath.Join(m.dir, fileName(id, n))); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			kept = append(kept, n)
-		}
+		_ = os.Remove(filepath.Join(m.dir, fileName(id, n)))
 	}
 	m.onDisk[id] = kept
 }
@@ -417,7 +416,8 @@ type Forgotten struct {
 	// Items is how many items this computer had seen.
 	Items int
 	// Left are the names of what was in the folder and is not this program's,
-	// which was not touched.
+	// which was not touched and which [Open] would refuse. Names with a dot in
+	// front, which [Open] leaves alone, are not in it.
 	Left []string
 }
 
@@ -425,7 +425,8 @@ type Forgotten struct {
 // read or not, so that the next [Open] has seen nothing and takes what the vault
 // shows as its starting point. It is how the owner says "I know the vault is older
 // now, I restored it". It never follows a link, and leaves anything it did not
-// write (see [Forgotten.Left]); the folder goes too if nothing is left in it. A
+// write (see [Forgotten.Left]); the folder goes too if nothing at all is left in
+// it. A
 // folder that is not there is nothing to forget.
 func Forget(dir string) (Forgotten, error) {
 	var out Forgotten
@@ -447,7 +448,11 @@ func Forget(dir string) (Forgotten, error) {
 		name := e.Name()
 		id, _, isVersion := parseName(name)
 		if !isVersion && !isLeftover(name) {
-			out.Left = append(out.Left, name)
+			// A name with a dot in front is not read by Open and so is no harm to
+			// the memory; it is not this program's to remove, and not worth a word.
+			if !strings.HasPrefix(name, ".") {
+				out.Left = append(out.Left, name)
+			}
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -252,6 +252,8 @@ func setupRefusal(err error, keysDir string) string {
 	switch {
 	case errors.Is(err, keys.ErrKeysExist):
 		return fmt.Sprintf("%s already holds owner keys, so nothing was set up. They belong to the vault that was set up with them: to set up another vault, give another --keys-dir. If a setup stopped half way and you are sure no vault uses them, remove the key files in that folder yourself.", keysDir)
+	case errors.Is(err, keys.ErrMemoryExists):
+		return fmt.Sprintf("%s holds what an earlier vault had seen of itself (the \"seen\" folder in it), so nothing was set up: a new vault that started with it would find every secret of the old one missing. If that vault is gone for good, run \"qcoffer seen forget --keys-dir %s\" and then set this one up.", keysDir, keysDir)
 	case errors.Is(err, store.ErrAlreadySetUp):
 		return "this vault was set up already, so nothing was changed. Your owner keys, recovery key and break-glass key cannot be made again."
 	case keys.KeepsTheKit(err):

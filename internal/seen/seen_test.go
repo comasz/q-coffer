@@ -501,6 +501,31 @@ func TestAFileOthersCouldReadIsMadePrivate(t *testing.T) {
 	}
 }
 
+// A file that is not the program's is refused, and left exactly as it was: the
+// program does not change the mode of what is not its own.
+func TestAFileThatIsNotTheProgramsIsNotTouched(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no modes here")
+	}
+	dir := folder(t)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "notes.txt")
+	if err := os.WriteFile(path, []byte("test-note-not-a-real-note"), 0o644); err != nil { //nolint:gosec // loose on purpose
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // as above
+		t.Fatal(err)
+	}
+	if _, err := Open(dir); !errors.Is(err, ErrDamaged) {
+		t.Fatalf("got %v", err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o644 {
+		t.Errorf("the mode of a file that is not the program's changed: %v %v", info.Mode(), err)
+	}
+}
+
 func TestAFolderOfMoreFilesThanThereCouldBeIsRefused(t *testing.T) {
 	old := maxFiles
 	maxFiles = 3
@@ -593,18 +618,26 @@ func TestTwoHandlesOnOneFolderDoNotTakeAnythingFromEachOther(t *testing.T) {
 	if err := a.Observe(id(1), 3, digest(3)); err != nil {
 		t.Errorf("the same version: %v", err)
 	}
-	c := open(t, dir)
-	_ = c
+	// A handle that opened before another wrote does not know it, and learns of a
+	// version under the same number when its own file is in the way.
+	unaware := open(t, dir)
 	d := open(t, dir)
 	if err := d.Observe(id(2), 4, digest(4)); err != nil {
 		t.Fatal(err)
 	}
-	e := open(t, dir)
-	if err := e.Observe(id(2), 4, digest(5)); !errors.Is(err, ErrForked) {
+	if err := unaware.Observe(id(2), 4, digest(5)); !errors.Is(err, ErrForked) {
 		t.Errorf("another version under the same number: %v", err)
 	}
-	// A stale handle that did not hear of version 4 writes version 2: that is a
-	// file for an older number than is there, and it changes nothing.
+	if v, ok := unaware.Highest(id(2)); ok && v.Digest == digest(5) {
+		t.Error("a fork was remembered")
+	}
+	// A new handle knows from the start.
+	e := open(t, dir)
+	if err := e.Observe(id(2), 4, digest(5)); !errors.Is(err, ErrForked) {
+		t.Errorf("another version under the same number, for a handle that read it: %v", err)
+	}
+	// A stale handle that did not hear of version 4 writes version 5, and then 6 is
+	// there: the highest counts.
 	stale := open(t, dir)
 	if err := d.Observe(id(2), 6, digest(6)); err != nil {
 		t.Fatal(err)
@@ -782,11 +815,16 @@ func TestForgetLeavesWhatItDidNotWriteAndSaysSo(t *testing.T) {
 	}
 	write(t, dir, "notes.txt", []byte("test-note-not-a-real-note"))
 	write(t, dir, ".DS_Store", []byte("test-not-a-real-file"))
+	// Half a name of the program's is not the program's: a dot, something, ".tmp-".
+	write(t, dir, ".other.tmp-12", []byte("test-not-a-real-file"))
+	write(t, dir, "."+hexID(id(1))+"-x.tmp-12", []byte("test-not-a-real-file"))
 	got, err := Forget(dir)
-	if err != nil || got.Items != 1 || !slices.Equal(got.Left, []string{".DS_Store", "notes.txt"}) {
+	// The name with a dot is what a file manager adds and Open leaves alone: it
+	// stays, and is not a word in the report.
+	if err != nil || got.Items != 1 || !slices.Equal(got.Left, []string{"notes.txt"}) {
 		t.Fatalf("forgot %+v, %v", got, err)
 	}
-	if left := names(t, dir); !slices.Equal(left, []string{".DS_Store", "notes.txt"}) {
+	if left, want := names(t, dir), []string{".DS_Store", "." + hexID(id(1)) + "-x.tmp-12", ".other.tmp-12", "notes.txt"}; !slices.Equal(left, slices.Sorted(slices.Values(want))) {
 		t.Errorf("the folder holds %v", left)
 	}
 }

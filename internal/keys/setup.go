@@ -221,7 +221,8 @@ type Where struct {
 }
 
 // CheckFree says whether nothing stands in the way of a setup: a folder that
-// holds owner keys already is [ErrKeysExist], and a vault that holds an owner, a
+// holds owner keys already is [ErrKeysExist], a folder that holds what an earlier
+// vault had seen of itself is [ErrMemoryExists], and a vault that holds an owner, a
 // recovery or a break-glass key is [store.ErrAlreadySetUp]. It writes nothing, so
 // it can be asked before the owner is asked to do anything; [Setup.Keep] asks it
 // again, because the answer can change in between.
@@ -233,6 +234,11 @@ func (w Where) CheckFree(ctx context.Context) error {
 		return err
 	} else if has {
 		return ErrKeysExist
+	}
+	if has, err := w.Dir.HasMemory(); err != nil {
+		return err
+	} else if has {
+		return ErrMemoryExists
 	}
 	for _, kind := range []store.KeyKind{store.KeyOwner, store.KeyRecovery, store.KeyBreakGlass} {
 		have, err := w.Store.PublicKeys(ctx, kind)
