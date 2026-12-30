@@ -142,7 +142,7 @@ A verifying key is also written as text: the unpadded URL-safe base64 of RFC 464
 | Audit | `q-coffer/v1/audit` | One entry of the audit log, by the server |
 | Pairing | `q-coffer/v1/pairing` | The pairing of a new agent or device |
 | Release | `q-coffer/v1/release` | The approval that releases a share of a break-glass key |
-| Item | `q-coffer/v1/item` | One stored version of a secret, by the owner |
+| Item | `q-coffer/v1/item` | One stored version of a secret, or the owner's removal of it, by the owner |
 | Recipient | `q-coffer/v1/recipient` | The owner's statement of which public key the recovery role and the break-glass role seal to |
 
 **What a signature says.** That the holder of the key signed exactly these bytes, for this purpose. It says nothing more, and the caller must supply the rest:
@@ -175,14 +175,14 @@ A verifying key is also written as text: the unpadded URL-safe base64 of RFC 464
 
 ## Item records
 
-A sealed message does not say where it belongs or who made it (see [Sealed messages](#sealed-messages)), so every stored version of an item has a record that the owner signs. `SignItemRecord` makes the signature when the owner's device adds an item or rotates it, and `VerifyItemRecord` checks it. The vault checks it before it stores a version, and every reader checks it before it uses one, with the owner's verifying key from where it is already trusted (the one kept when the vault was made), never one that came with the data.
+A sealed message does not say where it belongs or who made it (see [Sealed messages](#sealed-messages)), so every stored version of an item has a record that the owner signs. `SignItemRecord` makes the signature when the owner's device adds an item, rotates it or removes it, and `VerifyItemRecord` checks it. The vault checks it before it stores a version, and every reader checks it before it uses one, with the owner's verifying key from where it is already trusted (the one kept when the vault was made), never one that came with the data.
 
 **What is signed.** Exactly 162 bytes, every field with a fixed size and a fixed place, so no field can lend a byte to its neighbour and two records that differ anywhere never have the same bytes (a test tries the cases that break a record written without fixed sizes, such as a byte that moves from the value to the metadata):
 
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 1 | The record format, 1 |
-| 1 | 1 | The kind of record, 1: one version of an item |
+| 1 | 1 | The kind of record, 1: one version of an item (6: the owner's removal of the item, see below) |
 | 2 | 16 | The item id |
 | 18 | 8 | The version number, big endian |
 | 26 | 8 | The time the owner made the version, in seconds since 1970, big endian |
@@ -191,11 +191,15 @@ A sealed message does not say where it belongs or who made it (see [Sealed messa
 
 The signature is an ordinary `Sign` for the purpose `q-coffer/v1/item`, so the same bytes signed for any other purpose do not check out as an item record, and an item signature is no good for any other purpose. The metadata is in the record so that whoever stores a version cannot give a value another version's name and notes. A later format of the record is a new format byte, never a change to these.
 
+**Removing an item.** The owner removes an item by signing one more version of it, the last it will have: the same fields in the same layout, with the kind byte 6 in place of 1 (`ItemRecord.Removed`), signed for the same purpose. It carries a sealed value and sealed metadata like any version, because the vault keeps one shape for a version; they are two sealed empty messages, to the owner and the recovery key, and a reader asks the kind first and opens neither. The kind is under the signature, so **a removal is never taken for a live version and a live version never for a removal**, by whoever stores it or shows it: each fails the other's check as "the signature does not match" (the tests try it both ways, and with the bytes signed for every other purpose). A removal is a version like any other, so what is said below holds for it: a device remembers its number and its digest, and a vault that hides it, to show the secret as it was, shows an older version than the device has seen. Nothing in the vault is trusted to delete anything: a secret is gone for the owner only because the owner signed that it is.
+
+What a removal does not do is erase. The earlier versions stay in the vault, value included, sealed to the owner and the recovery key, and it does not take back what anybody saw: a secret that may have been seen has to be replaced where it is used. Nothing follows a removal: the vault takes no further version for the item and no grant that allows anything, and a history in which a version comes after a removal is damaged. A new secret with the same name is a new item.
+
 **What it refuses.** Signing refuses a record without an item id (all zeros), with a number below 1 or a time before 1970, and a value or metadata that is not a sealed message (a plain value, a name that was never sealed, a bare age file or a signature put where a message belongs). Checking refuses the same fields, and answers "the signature does not match" for everything else: a value or name that changed in any bit, a value moved to another item or another version number, another time, another key, another purpose.
 
 **What it does not say.** That a version is the newest. An older version, shown again with its own signature, still checks out, because it was signed and its number is the one in the record. What the record gives a reader is that number, signed, so a reader that remembers the newest number it has seen for an item can refuse a server that shows less: the owner's devices do (see [What this computer remembers](04-app-spec.md#what-this-computer-remembers)). A reader with no such memory (a device that has never seen the item) cannot tell, and the audit log, which records every change, is what shows a hidden version afterwards.
 
-**The item digest.** What a device remembers of a version is its number and a digest that names it: SHA-512 of the label `q-coffer/v1/item-seen` and a zero byte, followed by the 162 signed bytes above (`ItemRecordDigest`). The digest covers the item, the number, the time and every byte of the sealed value and metadata, and **not the signature**: ML-DSA signing is hedged, so the same record signed twice has two signatures and one digest. The same number with another digest is another version (the owner signed two under one number, or the vault made one up), which a device that remembers the first notices. The digest is a name and not a proof: it is only ever made from a version that `VerifyItemRecord` has accepted, and it is checked against a known answer worked out outside this code.
+**The item digest.** What a device remembers of a version is its number and a digest that names it: SHA-512 of the label `q-coffer/v1/item-seen` and a zero byte, followed by the 162 signed bytes above (`ItemRecordDigest`). The digest covers the item, the number, the time, the kind (a version or a removal) and every byte of the sealed value and metadata, and **not the signature**: ML-DSA signing is hedged, so the same record signed twice has two signatures and one digest. The same number with another digest is another version (the owner signed two under one number, or the vault made one up), which a device that remembers the first notices. The digest is a name and not a proof: it is only ever made from a version that `VerifyItemRecord` has accepted, and it is checked against a known answer worked out outside this code.
 
 ## Grant records
 
@@ -233,7 +237,7 @@ A secret is sealed to the owner, to the recovery key and (for break glass) to th
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 1 | The record format, 1 |
-| 1 | 1 | The kind of record, 5 (1 is an item version, 2 a grant, 3 an audit entry, 4 a request) |
+| 1 | 1 | The kind of record, 5 (1 is an item version, 2 a grant, 3 an audit entry, 4 a request, 6 the removal of an item) |
 | 2 | 1 | The role: 1 the recovery key, 2 the break-glass key |
 | 3 | 8 | The serial, big endian |
 | 11 | 16 | The vault's id for the key entry |

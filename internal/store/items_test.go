@@ -53,7 +53,7 @@ func (z sealer) signWith(key *crypto.SigningKey, v Version) Version {
 	z.t.Helper()
 	sig, err := crypto.SignItemRecord(key, crypto.ItemRecord{
 		ItemID: [crypto.ItemIDSize]byte(v.ItemID), Number: v.Number, CreatedAt: v.CreatedAt.Unix(),
-		Value: v.Value, Metadata: v.Metadata,
+		Value: v.Value, Metadata: v.Metadata, Removed: v.Removed,
 	})
 	if err != nil {
 		z.t.Fatal(err)

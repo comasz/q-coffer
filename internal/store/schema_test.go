@@ -131,7 +131,8 @@ func TestSchemaIsPinned(t *testing.T) {
 		"item_versions.value BLOB",      // sealed: the secret
 		"item_versions.version INTEGER", // 1, 2, 3 ...
 		"item_records.item_id BLOB",
-		"item_records.signature BLOB", // the owner's signature on the version
+		"item_records.signature BLOB",  // the owner's signature on the version
+		"item_records.removed INTEGER", // 1 if the signature is on the owner's removal of the item
 		"item_records.version INTEGER",
 		"items.created_at INTEGER",
 		"items.id BLOB",                     // opaque id; the name is sealed in metadata

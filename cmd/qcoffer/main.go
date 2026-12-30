@@ -55,6 +55,8 @@ func runWith(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return runAdd(ctx, args[1:], stdin, stdout, stderr)
 	case "ls", "list":
 		return runList(ctx, args[1:], stdout, stderr)
+	case "rm":
+		return runRemove(ctx, args[1:], stdout, stderr)
 	case "seen":
 		return runSeen(args[1:], stdout, stderr)
 	case "help", "--help", "-h":
@@ -79,6 +81,7 @@ Commands:
   init      Set a new vault up: the owner's keys and the recovery kit
   keys      Look after the owner's keys on this computer (keys check, keys protect)
   ls        List the secrets in the vault by name
+  rm        Remove a secret by name (its older versions stay in the vault)
   seen      What this computer remembers of the vault (seen forget)
   serve     Start the vault's server
   version   Print the version

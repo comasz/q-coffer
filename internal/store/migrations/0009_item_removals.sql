@@ -1,0 +1,15 @@
+-- Whether the owner's signature on a version is the signature on a live version
+-- or on the owner's removal of the item (see the crypto spec, "Item records":
+-- the kind of the signed record is 1 for a live version and 6 for a removal).
+-- The signed bytes are built again from the version's row and this column
+-- whenever the signature is checked, so a column that someone changed no longer
+-- matches its signature: making a removal look live, or a live version look
+-- removed, is refused as a changed record, not believed.
+--
+-- A removal is the last version an item gets. The store refuses a version, and a
+-- grant, for an item whose newest version is a removal, and a reader refuses a
+-- history in which a version follows one.
+--
+-- Rows that were stored before this migration are live versions, which is what
+-- the default says. Integer only, like every other column.
+ALTER TABLE item_records ADD COLUMN removed INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1));

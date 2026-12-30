@@ -45,13 +45,38 @@ them. The vault never sees any of them.
 The value may be at most limits.max_secret_bytes bytes.
 `
 
+const removeUsage = `Usage:
+  qcoffer rm NAME --vault FILE [--keys-dir DIR] [--config FILE]
+
+Removes the secret called NAME from your list. The removal is your signature on a
+new, last version of the secret, so it needs your owner key, and a vault cannot
+make it up. NAME must match exactly (another case is another name, and a name
+with a space at either end is refused), and exactly one secret may have it. The
+name can be used again afterwards, for a new secret.
+
+Removing does not erase anything: the earlier versions of the secret, with its
+value, stay in the vault, sealed to your owner key and your recovery key, and
+anybody who held them keeps what they saw. If the value may have been seen by
+somebody it should not have been, replace it where it is used.
+
+This computer writes the removal down with everything else it has seen of the
+vault, so a vault that hides it, to show the secret as if it were still there,
+is noticed like any vault that shows an older version.
+
+  NAME           the name of the secret, as "qcoffer ls" shows it
+  --vault FILE   the vault
+  --keys-dir DIR the folder of your owner keys (default: "owner" next to the vault)
+  --config FILE  a settings file (the defaults are used without one)
+`
+
 const listUsage = `Usage:
   qcoffer ls --vault FILE [--keys-dir DIR] [--config FILE]
 
 Lists your secrets by name, with the number of their newest version and when it
 was made. It opens the sealed names with your owner key and checks your signature
 on every secret, so it shows only what you wrote. A secret that does not check
-out is listed as a problem, and the command ends with an error. No value is shown.
+out is listed as a problem, and the command ends with an error. A secret that you
+removed with "qcoffer rm" is not listed. No value is shown.
 
 It also compares what the vault shows with what this computer has seen of it
 before, kept in the "seen" folder beside your owner keys, and writes down every
@@ -146,8 +171,10 @@ func vaultAdvice(err error, vault string) string {
 		return fmt.Sprintf("\nRun \"qcoffer keys check --vault %s\" to see what is wrong.", vault)
 	case errors.Is(err, secrets.ErrVaultUnreadable):
 		return fmt.Sprintf("\nRun \"qcoffer ls --vault %s\" to see which.", vault)
+	case errors.Is(err, secrets.ErrNameAmbiguous):
+		return "\nThey cannot be told apart by name, so none of them was touched. Removing one of them by its item id is not built yet."
 	case errors.Is(err, secrets.ErrNotRemembered):
-		return "\nMake sure the \"" + seen.FolderName + "\" folder next to your owner keys can be written, and run the command again."
+		return "\nMake sure the \"" + seen.FolderName + "\" folder next to your owner keys can be written, then run \"qcoffer ls --vault " + vault + "\", which writes down what the vault shows."
 	}
 	return ""
 }
@@ -273,6 +300,78 @@ func runAdd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		return fail("%v%s", err, vaultAdvice(err, *vault))
 	}
 	return 0
+}
+
+// runRemove runs "qcoffer rm". It returns 0 when the secret was removed, 1 when it
+// was not (or when it was but this computer could not write that down), and 2 for a
+// mistake in the command line.
+func runRemove(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("qcoffer rm", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() { _, _ = fmt.Fprint(stderr, removeUsage) }
+	vault := fs.String("vault", "", "")
+	keysDir := fs.String("keys-dir", "", "")
+	configFile := fs.String("config", "", "")
+	words, err := parseInterleaved(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if len(words) != 1 || *vault == "" {
+		_, _ = fmt.Fprintln(stderr, "qcoffer rm: give the name of the secret and the vault")
+		fs.Usage()
+		return 2
+	}
+	name := words[0]
+	fail := func(format string, a ...any) int {
+		_, _ = fmt.Fprintf(stderr, "qcoffer rm: "+format+"\n", a...)
+		return 1
+	}
+	cfg := settings.Default()
+	if *configFile != "" {
+		if cfg, err = settings.Load(*configFile); err != nil {
+			return fail("%v", err)
+		}
+	}
+	// A name that cannot be a name is found before any key is asked for.
+	if err := (secrets.Meta{Name: name}).Validate(); err != nil {
+		return fail("%v", err)
+	}
+	sess, closeAll, err := ownerSession(ctx, *vault, *keysDir, cfg)
+	if err != nil {
+		return fail("%v", err)
+	}
+	defer closeAll()
+	removal, err := sess.Remove(ctx, name)
+	// A removal that the vault kept is reported as removed, and as an error.
+	done := removalKept(removal, err)
+	if err != nil && !done {
+		return fail("%v%s", err, vaultAdvice(err, *vault))
+	}
+	_, _ = fmt.Fprintf(stdout, "Removed %s.\n", removal.Name)
+	_, _ = fmt.Fprintf(stdout, "  Item:       %s\n", removal.ID)
+	_, _ = fmt.Fprintf(stdout, "  Removal:    your signature on version %d, the last the secret will have\n", removal.Version)
+	_, _ = fmt.Fprintln(stdout, "              Its earlier versions are still in the vault, sealed to your owner key and your recovery key:")
+	_, _ = fmt.Fprintln(stdout, "              removing does not erase them. If its value may have been seen by anybody who should not")
+	_, _ = fmt.Fprintln(stdout, "              have seen it, replace it where it is used.")
+	if removal.FirstLook {
+		_, _ = fmt.Fprintf(stdout, "\n%s", firstLookNote)
+	}
+	if done {
+		return fail("%v%s", err, vaultAdvice(err, *vault))
+	}
+	return 0
+}
+
+// removalKept says whether Remove returned an error although the vault kept the
+// removal. A removal that was kept comes back with its item, whatever went wrong
+// after that: this computer could not write it down, or what it had written down
+// disagrees. The owner must be told that the secret is gone, and not only that
+// something failed, or the next try would find no such secret.
+func removalKept(removal secrets.Removal, err error) bool {
+	return err != nil && !removal.ID.IsZero()
 }
 
 // runList runs "qcoffer ls". It returns 0 when every secret was read, 1 when the

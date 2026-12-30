@@ -28,6 +28,14 @@ type Version struct {
 	// the whole value and metadata. The store checks it before it keeps a
 	// version and again every time it reads one back.
 	Signature []byte
+	// Removed means this version is the owner's removal of the item: the last
+	// version it will ever have. The owner signed it as a record of its own kind,
+	// so the store takes the flag only together with a signature that says the
+	// same, and a reader cannot be shown a removal as a live version or the other
+	// way round. A removal still carries a sealed value and sealed metadata, since
+	// the store keeps one shape, but they hold nothing to use: a reader asks this
+	// flag before it opens either.
+	Removed bool
 }
 
 // Item is an item as a list shows it: its opaque id, when it was made and the
@@ -87,6 +95,7 @@ func (v Version) verify(owner crypto.VerifyingKey) error {
 		CreatedAt: v.CreatedAt.Unix(),
 		Value:     v.Value,
 		Metadata:  v.Metadata,
+		Removed:   v.Removed,
 	}, v.Signature)
 	switch {
 	case err == nil:
@@ -103,10 +112,14 @@ func (v Version) verify(owner crypto.VerifyingKey) error {
 // version is kept only if the owner signed it (ErrBadSignature or ErrUnsigned
 // otherwise), so a client that is not the owner, or a copy of an old record,
 // cannot put a value in the vault. An id that is already an item is refused
-// with ErrExists and nothing is changed.
+// with ErrExists and nothing is changed. The first version of an item is never a
+// removal.
 func (s *Store) CreateItem(ctx context.Context, owner crypto.VerifyingKey, v Version, lim ItemLimits) error {
 	if v.Number != 1 {
 		return fmt.Errorf("%w: the first version of an item is number 1", ErrInvalid)
+	}
+	if v.Removed {
+		return fmt.Errorf("%w: an item cannot start with its own removal", ErrInvalid)
 	}
 	if err := v.check(lim); err != nil {
 		return err
@@ -141,6 +154,10 @@ func (s *Store) CreateItem(ctx context.Context, owner crypto.VerifyingKey, v Ver
 // refused with ErrConflict; an item that does not exist, with ErrNotFound. As
 // with CreateItem the version is kept only if the owner signed it, with the
 // key owner.
+//
+// The version may be the owner's removal of the item (Removed): the last one it
+// gets. An item whose newest version is a removal takes no version after it, a
+// removal or a live one, and no grant: that is ErrRemoved, whatever the number.
 func (s *Store) AddVersion(ctx context.Context, owner crypto.VerifyingKey, v Version, lim ItemLimits) error {
 	if err := v.check(lim); err != nil {
 		return err
@@ -165,6 +182,13 @@ func (s *Store) AddVersion(ctx context.Context, owner crypto.VerifyingKey, v Ver
 	if err != nil {
 		return fmt.Errorf("could not store the version: %w", err)
 	}
+	gone, err := newestIsARemoval(ctx, tx, v.ItemID, newest)
+	if err != nil {
+		return fmt.Errorf("could not store the version: %w", err)
+	}
+	if gone {
+		return ErrRemoved
+	}
 	if v.Number != newest+1 {
 		return fmt.Errorf("%w: this is version %d, but the next one is %d", ErrConflict, v.Number, newest+1)
 	}
@@ -175,6 +199,26 @@ func (s *Store) AddVersion(ctx context.Context, owner crypto.VerifyingKey, v Ver
 		return fmt.Errorf("could not store the version: %w", err)
 	}
 	return nil
+}
+
+// newestIsARemoval says whether version newest of an item (its newest, as the
+// caller read it in the same transaction) is stored as the owner's removal of the
+// item. It reads the stored flag and does not check the signature: it is the
+// store's own rule about what it keeps, and a reader checks the signature, which
+// covers the flag, whenever it uses a version. A version that has no record, one
+// from before records were kept, is not a removal.
+func newestIsARemoval(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, id ID, newest int) (bool, error) {
+	var removed int
+	err := q.QueryRowContext(ctx, `SELECT removed FROM item_records WHERE item_id = ? AND version = ?`, id[:], newest).Scan(&removed)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return removed == 1, nil
 }
 
 func insertVersion(ctx context.Context, tx *sql.Tx, v Version) error {
@@ -189,9 +233,13 @@ func insertVersion(ctx context.Context, tx *sql.Tx, v Version) error {
 	}
 	// The record goes in with the version, in the same transaction: a version
 	// is never stored without the signature that says it is the owner's.
+	removed := 0
+	if v.Removed {
+		removed = 1
+	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO item_records (item_id, version, signature) VALUES (?, ?, ?)`,
-		v.ItemID[:], v.Number, v.Signature); err != nil {
+		`INSERT INTO item_records (item_id, version, signature, removed) VALUES (?, ?, ?, ?)`,
+		v.ItemID[:], v.Number, v.Signature, removed); err != nil {
 		return fmt.Errorf("could not store the version: %w", err)
 	}
 	return nil
@@ -201,7 +249,7 @@ func insertVersion(ctx context.Context, tx *sql.Tx, v Version) error {
 // record. The record is a LEFT JOIN so that a version without one is noticed
 // and reported, not silently left out.
 const (
-	versionColumns = `v.item_id, v.version, v.value, v.metadata, v.created_at, r.signature`
+	versionColumns = `v.item_id, v.version, v.value, v.metadata, v.created_at, r.signature, COALESCE(r.removed, 0)`
 	versionFrom    = `item_versions v LEFT JOIN item_records r ON r.item_id = v.item_id AND r.version = v.version`
 )
 
@@ -263,6 +311,14 @@ func (s *Store) Versions(ctx context.Context, owner crypto.VerifyingKey, id ID) 
 	for _, v := range out {
 		if err := v.verifyRead(owner, id); err != nil {
 			return nil, err
+		}
+	}
+	// A removal is the last version an item gets. The flag of each is signed and
+	// has just been checked, so a version after a removal is a history that the
+	// owner's devices never write.
+	for i, v := range out[:len(out)-1] {
+		if v.Removed {
+			return nil, fmt.Errorf("%w: item %s has a version after its removal in version %d", ErrCorrupt, id, out[i].Number)
 		}
 	}
 	return out, nil
@@ -331,19 +387,19 @@ func (v Version) verifyRead(owner crypto.VerifyingKey, item ID) error {
 func scanVersion(r scanner, want ID) (Version, error) {
 	var (
 		id, value, metadata, signature []byte
-		number                         int
+		number, removed                int
 		at                             int64
 	)
-	if err := r.Scan(&id, &number, &value, &metadata, &at, &signature); err != nil {
+	if err := r.Scan(&id, &number, &value, &metadata, &at, &signature, &removed); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Version{}, ErrNotFound
 		}
 		return Version{}, fmt.Errorf("could not read a version: %w", err)
 	}
-	if len(id) != IDSize || number < 1 {
-		return Version{}, fmt.Errorf("%w: a version has a bad id or number", ErrCorrupt)
+	if len(id) != IDSize || number < 1 || (removed != 0 && removed != 1) {
+		return Version{}, fmt.Errorf("%w: a version has a bad id, number or mark", ErrCorrupt)
 	}
-	v := Version{Number: number, Value: value, Metadata: metadata, CreatedAt: time.Unix(at, 0).UTC(), Signature: signature}
+	v := Version{Number: number, Value: value, Metadata: metadata, CreatedAt: time.Unix(at, 0).UTC(), Signature: signature, Removed: removed == 1}
 	copy(v.ItemID[:], id)
 	// The size limit is not applied here, only the shape: a value that was
 	// sealed under a larger limit than today's is still the owner's value.

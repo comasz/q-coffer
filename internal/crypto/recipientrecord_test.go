@@ -230,6 +230,10 @@ func TestEveryKindOfRecordHasItsOwnKindByte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	removal, err := with(newItemFixture(t).record, func(r *ItemRecord) { r.Removed = true }).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
 	seen := map[byte]string{}
 	for i, rec := range []struct {
 		name  string
@@ -246,6 +250,14 @@ func TestEveryKindOfRecordHasItsOwnKindByte(t *testing.T) {
 		if int(kind) != i+1 {
 			t.Errorf("%s is kind %d, the spec says %d", rec.name, kind, i+1)
 		}
+	}
+	// The owner's removal of an item is a kind of its own, the sixth, though it is
+	// signed for the same purpose as a version.
+	if removal[0] != 1 || removal[1] != 6 {
+		t.Errorf("an item removal starts with %d, %d, the spec says 1, 6", removal[0], removal[1])
+	}
+	if other, dup := seen[removal[1]]; dup {
+		t.Errorf("an item removal has the kind of the %s", other)
 	}
 }
 

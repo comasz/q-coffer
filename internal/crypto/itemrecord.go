@@ -32,6 +32,14 @@ type ItemRecord struct {
 	// Value and Metadata are sealed messages, as [Seal] makes them.
 	Value    []byte
 	Metadata []byte
+	// Removed says that this version is the owner taking the item away: it is the
+	// last version the item will have. It is signed as a kind of record of its own
+	// (6, where a live version is 1), so a removal can never be read as a live
+	// version and a live version never as a removal, by whoever stores it or shows
+	// it: a signature made for one does not check out as the other. A removal holds
+	// sealed messages as every version does, because the store keeps one shape, but
+	// they hold nothing that a reader should use.
+	Removed bool
 }
 
 // The bytes that are signed. Every field has a fixed size and a fixed place, so
@@ -40,7 +48,7 @@ type ItemRecord struct {
 //
 //	offset size  field
 //	0      1     the record format (1)
-//	1      1     the kind of record (1: one version of an item)
+//	1      1     the kind of record (1: one version of an item, 6: the owner's removal of it)
 //	2      16    the item id
 //	18     8     the version number, big endian
 //	26     8     the creation time, big endian
@@ -53,6 +61,10 @@ type ItemRecord struct {
 const (
 	itemRecordFormat byte = 1
 	itemRecordKind   byte = 1 // one version of an item
+	// itemRemovalKind is the kind of a version that says the item was removed. The
+	// bytes after it are laid out as for a live version, so the one kind byte is the
+	// whole difference, and the two never share bytes.
+	itemRemovalKind byte = 6
 
 	itemRecordLen = 2 + ItemIDSize + 8 + 8 + 2*sha512.Size
 )
@@ -72,7 +84,11 @@ func (r ItemRecord) encode() ([]byte, error) {
 		return nil, err
 	}
 	out := make([]byte, 0, itemRecordLen)
-	out = append(out, itemRecordFormat, itemRecordKind)
+	kind := itemRecordKind
+	if r.Removed {
+		kind = itemRemovalKind
+	}
+	out = append(out, itemRecordFormat, kind)
 	out = append(out, r.ItemID[:]...)
 	out = binary.BigEndian.AppendUint64(out, uint64(r.Number))    //nolint:gosec // checked to be 1 or more
 	out = binary.BigEndian.AppendUint64(out, uint64(r.CreatedAt)) //nolint:gosec // checked to be 0 or more
@@ -92,8 +108,9 @@ func (r ItemRecord) encode() ([]byte, error) {
 // [Seal] makes it ([ErrNotSealed], [ErrUnsupportedFormat]: a name or a secret
 // that was never sealed must not get a signature), and a nil or destroyed key
 // ([ErrNoKey]). Size limits are not applied here: they belong to the store that
-// keeps the message. On any error nothing is returned. It is safe for concurrent
-// use.
+// keeps the message. On any error nothing is returned. A record with Removed set
+// is signed the same way and is the owner's removal of the item, as a kind of
+// record of its own. It is safe for concurrent use.
 func SignItemRecord(key *SigningKey, r ItemRecord) ([]byte, error) {
 	msg, err := r.encode()
 	if err != nil {
@@ -124,9 +141,11 @@ func SignItemRecord(key *SigningKey, r ItemRecord) ([]byte, error) {
 // A valid answer says the owner signed this version. It does not say that it is
 // the newest one: showing an older version again, with its own signature, still
 // verifies, and only a caller that knows the number it expects can notice (the
-// number is in the record for that). The sealed messages are not looked into: a
-// value that is not sealed cannot have a signature, because the signing function
-// refuses to make one. It is safe for concurrent use.
+// number is in the record for that). A removal and a live version never check
+// out as each other, because the kind of record is under the signature. The
+// sealed messages are not looked into: a value that is not sealed cannot have a
+// signature, because the signing function refuses to make one. It is safe for
+// concurrent use.
 func VerifyItemRecord(key VerifyingKey, r ItemRecord, signature []byte) error {
 	msg, err := r.encode()
 	if err != nil {

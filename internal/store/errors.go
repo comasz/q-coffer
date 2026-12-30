@@ -32,6 +32,9 @@ var (
 	// missing, out of order, or does not follow the one before it. Something
 	// removed, moved or changed entries.
 	ErrAuditChain = errors.New("the audit log was changed: entries are missing, out of order or no longer follow each other")
+	// ErrRemoved means the item was removed by its owner: its newest version says
+	// so, and the vault takes nothing more for it, neither a version nor a grant.
+	ErrRemoved = errors.New("store: this item was removed by its owner, so nothing can be added to it")
 	// ErrInvalid means the caller gave the store something it must never keep.
 	ErrInvalid = errors.New("store: invalid record")
 )
