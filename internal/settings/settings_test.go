@@ -86,6 +86,11 @@ func TestParseRefusals(t *testing.T) {
 		"huge audit page":     "[audit]\npage_size = 100001\n",
 		"zero limit":          "[limits]\nmax_secret_bytes = 0\n",
 		"too many seals":      "[limits]\nmax_recipients = 1025\n",
+		"no import bytes":     "[limits]\nmax_import_bytes = 0\n",
+		"tiny import":         "[limits]\nmax_import_bytes = 1023\n",
+		"huge import":         "[limits]\nmax_import_bytes = 67108865\n",
+		"no import count":     "[limits]\nmax_import_secrets = 0\n",
+		"too many to import":  "[limits]\nmax_import_secrets = 4097\n",
 		"short code":          "[pairing]\ncode_digits = 4\n",
 		"hint with url":       "[[format_hints]]\nprefix = \"x-\"\nhost = \"https://example.com\"\n",
 		"syntax":              "[grants\n",
@@ -104,6 +109,24 @@ func TestMostRecipientsIsExactlyWhatOneFileCanHold(t *testing.T) {
 	_, err := Parse([]byte("[limits]\nmax_recipients = 1025\n"))
 	if err == nil || !strings.Contains(err.Error(), "limits.max_recipients") || !strings.Contains(err.Error(), "1024") {
 		t.Fatalf("1025 recipients must be refused with a message that names the setting and the limit: %v", err)
+	}
+}
+
+func TestTheImportLimitsHaveExactBounds(t *testing.T) {
+	for _, in := range []string{
+		"max_import_bytes = 1024", "max_import_bytes = 67108864", "max_import_secrets = 1", "max_import_secrets = 4096",
+	} {
+		if _, err := Parse([]byte("[limits]\n" + in + "\n")); err != nil {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+	for in, name := range map[string]string{ //nolint:gosec // names of settings, no credentials
+		"max_import_bytes = 1023": "limits.max_import_bytes", "max_import_bytes = 67108865": "limits.max_import_bytes",
+		"max_import_secrets = 0": "limits.max_import_secrets", "max_import_secrets = 4097": "limits.max_import_secrets",
+	} {
+		if _, err := Parse([]byte("[limits]\n" + in + "\n")); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s must be refused with a message that names %s: %v", in, name, err)
+		}
 	}
 }
 
