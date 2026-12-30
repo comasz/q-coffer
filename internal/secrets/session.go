@@ -287,6 +287,10 @@ type Removal struct {
 // A removal that was kept is written down as seen. If that cannot be done it is in
 // the vault all the same: Remove returns it, with an error that satisfies
 // [ErrNotRemembered].
+//
+// The removal carries the time of this computer's clock, which is signed but only
+// informational: what orders the versions of a secret is the version number, and
+// a removal is the version after the one it replaces whatever time it shows.
 func (s *Session) Remove(ctx context.Context, name string) (Removal, error) {
 	if err := checkName(name); err != nil {
 		return Removal{}, err

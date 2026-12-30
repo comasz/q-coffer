@@ -61,15 +61,16 @@ func (sg SignedGrant) verify(owner crypto.VerifyingKey) error {
 
 // PutGrant stores a grant the owner made. It is kept only if the owner signed
 // it (owner is the owner's verifying key: ErrUnsigned or ErrBadSignature
-// otherwise), if it is whole (ErrInvalid), if its item is stored (ErrNotFound)
-// if its item has not been removed by its owner, unless the grant allows nothing
-// (ErrRemoved: see below) and if its serial
-// is above every serial stored for the same agent and item
-// (ErrConflict). The last rule is what makes a newer grant replace an older one
-// for good: the older rows stay as history, but a grant with a lower or the same
-// serial can never be put back, whoever asks, so the server cannot widen an
-// agent's access again by replaying a grant the owner has since narrowed or
-// ended. A serial may skip numbers. Nothing is stored when a grant is refused.
+// otherwise), if it is whole (ErrInvalid), if its item is stored (ErrNotFound),
+// if its item has not been removed by its owner (ErrRemoved), and if its serial
+// is above every serial stored for the same agent and item (ErrConflict). A grant
+// that allows nothing is the exception to the removal rule: it is kept for a
+// removed item too, because it is how an agent's access is ended. The serial rule
+// is what makes a newer grant replace an older one for good: the older rows stay
+// as history, but a grant with a lower or the same serial can never be put back,
+// whoever asks, so the server cannot widen an agent's access again by replaying a
+// grant the owner has since narrowed or ended. A serial may skip numbers. Nothing
+// is stored when a grant is refused.
 func (s *Store) PutGrant(ctx context.Context, owner crypto.VerifyingKey, sg SignedGrant) error {
 	if err := sg.verify(owner); err != nil {
 		if errors.Is(err, crypto.ErrBadGrant) {
