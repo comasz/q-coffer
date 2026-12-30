@@ -157,7 +157,7 @@ func TestRmRefusesWhatItMust(t *testing.T) {
 	}
 	// For the two, it says which they are, and why nothing was done.
 	_, _, errOut := f.rm(t, "Twice")
-	if !strings.Contains(errOut, "neither was touched") || strings.Count(errOut, "items ") != 1 {
+	if !strings.Contains(errOut, "none of them was touched") || strings.Count(errOut, "items ") != 1 {
 		t.Errorf("the advice for two with one name:\n%s", errOut)
 	}
 	// None of them was touched.

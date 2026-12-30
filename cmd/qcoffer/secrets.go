@@ -50,9 +50,9 @@ const removeUsage = `Usage:
 
 Removes the secret called NAME from your list. The removal is your signature on a
 new, last version of the secret, so it needs your owner key, and a vault cannot
-make it up. NAME must match exactly (a different case, or a space, is another
-name), and exactly one secret may have it. The name can be used again afterwards,
-for a new secret.
+make it up. NAME must match exactly (another case is another name, and a name
+with a space at either end is refused), and exactly one secret may have it. The
+name can be used again afterwards, for a new secret.
 
 Removing does not erase anything: the earlier versions of the secret, with its
 value, stay in the vault, sealed to your owner key and your recovery key, and
@@ -172,7 +172,7 @@ func vaultAdvice(err error, vault string) string {
 	case errors.Is(err, secrets.ErrVaultUnreadable):
 		return fmt.Sprintf("\nRun \"qcoffer ls --vault %s\" to see which.", vault)
 	case errors.Is(err, secrets.ErrNameAmbiguous):
-		return "\nThey cannot be told apart by name, so neither was touched. Removing one of them by its item id is not built yet."
+		return "\nThey cannot be told apart by name, so none of them was touched. Removing one of them by its item id is not built yet."
 	case errors.Is(err, secrets.ErrNotRemembered):
 		return "\nMake sure the \"" + seen.FolderName + "\" folder next to your owner keys can be written, then run \"qcoffer ls --vault " + vault + "\", which writes down what the vault shows."
 	}
