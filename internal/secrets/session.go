@@ -269,15 +269,20 @@ type Removal struct {
 // name, to the owner and the recovery key like any version, and nothing that a
 // reader could use.
 //
-// The name is matched byte for byte. Nothing is removed if no secret has it
-// ([ErrNoSuchSecret]), if two or more do ([ErrNameAmbiguous]), if the vault is
-// not this owner's ([ErrWrongVault]), if its recovery key is not the one the owner
-// signed ([ErrRecoveryKey]), or if the vault holds something that cannot be read
-// as the owner's or that does not match what this computer has seen, because the
-// secret meant could then not be told from it ([ErrVaultUnreadable]). A secret
-// that changed in the vault between the look and the removal, because another
-// device got there first, is not removed (the error satisfies [store.ErrConflict]),
-// and one that was removed meanwhile is [ErrRemoved].
+// The name is matched byte for byte. Nothing is removed if two or more secrets
+// have it ([ErrNameAmbiguous]), if the vault is not this owner's
+// ([ErrWrongVault]), or if its recovery key is not the one the owner signed
+// ([ErrRecoveryKey]). A vault that shows something that cannot be read as the
+// owner's, or that does not match what this computer has seen, does not stop the
+// removal of a secret that was read and has the name: the one that cannot be read
+// is no part of this, and being able to remove a secret that may have leaked must
+// not depend on the rest of the vault. When no secret that was read has the name,
+// and the vault shows such a problem, the secret meant may be that one, and the
+// answer is [ErrVaultUnreadable] and not that there is no such secret; with no
+// problem it is [ErrNoSuchSecret]. A secret that changed in the vault between the
+// look and the removal, because another device got there first, is not removed
+// (the error satisfies [store.ErrConflict]), and one that was removed meanwhile is
+// [ErrRemoved] (and satisfies [store.ErrRemoved]).
 //
 // A removal that was kept is written down as seen. If that cannot be done it is in
 // the vault all the same: Remove returns it, with an error that satisfies
@@ -294,9 +299,6 @@ func (s *Session) Remove(ctx context.Context, name string) (Removal, error) {
 	if err != nil {
 		return Removal{}, err
 	}
-	if len(list.Problems) > 0 {
-		return Removal{}, ErrVaultUnreadable
-	}
 	var found []Entry
 	for _, e := range list.Entries {
 		if e.Name == name {
@@ -305,6 +307,9 @@ func (s *Session) Remove(ctx context.Context, name string) (Removal, error) {
 	}
 	switch len(found) {
 	case 0:
+		if len(list.Problems) > 0 {
+			return Removal{}, ErrVaultUnreadable
+		}
 		return Removal{}, ErrNoSuchSecret
 	case 1:
 	default:
@@ -339,7 +344,7 @@ func (s *Session) Remove(ctx context.Context, name string) (Removal, error) {
 	}, s.lim)
 	switch {
 	case errors.Is(err, store.ErrRemoved):
-		return Removal{}, fmt.Errorf("%w already, by another command or device", ErrRemoved)
+		return Removal{}, fmt.Errorf("%w already, by another command or device (%w)", ErrRemoved, err)
 	case errors.Is(err, store.ErrConflict):
 		return Removal{}, fmt.Errorf("the secret changed in the vault while it was being removed, so nothing was removed; list the secrets and try again: %w", err)
 	case err != nil:

@@ -331,24 +331,83 @@ func firstID(t *testing.T, f *fixture) store.ID {
 	return items[0].ID
 }
 
-// A vault that shows something that does not check out might hold a second
-// secret by the same name that cannot be seen, so nothing is removed from it.
-func TestNothingIsRemovedFromAVaultThatShowsAProblem(t *testing.T) {
+// A secret that cannot be read is no part of removing one that can: a secret that
+// may have leaked must be removable whatever else the vault shows. But the secret
+// that was meant may be the one that cannot be read, and then the answer is that
+// the vault shows a problem, and not that there is no such secret.
+func TestAProblemElsewhereInTheVaultDoesNotStopARemoval(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	a := f.add("Token", "", testValue)
 	broken := f.add("Broken", "", testValue)
+	gone := f.add("Gone", "", testValue)
 	f.newVersion(broken.ID, "Broken", "test-value-second")
 	if _, err := f.sess.List(ctx); err != nil {
 		t.Fatal(err)
 	}
-	f.hideNewest(broken.ID)
+	f.hideNewest(broken.ID) // a vault that shows an older version
+	f.removeItem(gone.ID)   // and one that does not show a secret at all
 	f.anotherCommand()
-	if _, err := f.sess.Remove(ctx, "Token"); !errors.Is(err, ErrVaultUnreadable) {
-		t.Fatalf("got %v", err)
+	if list, err := f.sess.List(ctx); err != nil || len(list.Problems) != 2 {
+		t.Fatalf("setup: %+v, %v", list, err)
 	}
-	if f.latest(a.ID).Removed {
-		t.Error("a secret was removed from a vault that shows an older version")
+
+	// The secret that reads is removed, and the problems stay as they were.
+	got, err := f.sess.Remove(ctx, "Token")
+	if err != nil || got.ID != a.ID || got.Version != 2 {
+		t.Fatalf("remove: %+v, %v", got, err)
+	}
+	if v := f.latest(a.ID); !v.Removed {
+		t.Error("the secret was not removed")
+	}
+	list, err := f.sess.List(ctx)
+	if err != nil || len(list.Problems) != 2 || len(list.Entries) != 0 {
+		t.Fatalf("list after: %+v, %v", list, err)
+	}
+	if v, _ := f.mem.Highest(seen.ID(broken.ID)); v.Number != 2 {
+		t.Errorf("what was seen of the secret that shows an older version went down: %+v", v)
+	}
+
+	// The one that was meant may be among the problems: not "no such secret", and
+	// nothing is written.
+	for _, name := range []string{"Broken", "Gone", "Nothing"} {
+		if _, err := f.sess.Remove(ctx, name); !errors.Is(err, ErrVaultUnreadable) || errors.Is(err, ErrNoSuchSecret) {
+			t.Errorf("%q: got %v", name, err)
+		}
+	}
+	if v := f.latest(broken.ID); v.Removed || v.Number != 1 {
+		t.Errorf("a secret that shows an older version was written to: version %d, removed=%v", v.Number, v.Removed)
+	}
+}
+
+// What was removed is reported as removed whatever the memory says about it, so
+// that the caller does not take a secret that is gone for one that is still there.
+func TestARemovalThatIsKeptIsReportedEvenWhenTheMemoryDisagrees(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	a := f.add(testName, "", testValue)
+	f.anotherCommand()
+	acted := false
+	old := seal
+	t.Cleanup(func() { seal = old })
+	seal = func(p []byte, r []crypto.Recipient, l crypto.Limits) ([]byte, error) {
+		if !acted {
+			acted = true // another command on this computer saw another version 2 of it
+			if err := f.mem.Observe(seen.ID(a.ID), 2, crypto.ItemDigest{7}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return crypto.Seal(p, r, l)
+	}
+	got, err := f.sess.Remove(ctx, testName)
+	if !errors.Is(err, seen.ErrForked) || got.ID != a.ID || got.Version != 2 {
+		t.Fatalf("remove: %+v, %v", got, err)
+	}
+	if !strings.Contains(err.Error(), "was removed in the vault") {
+		t.Errorf("the error does not say that it was removed: %v", err)
+	}
+	if v := f.latest(a.ID); !v.Removed {
+		t.Error("the removal is not in the vault")
 	}
 }
 
@@ -418,8 +477,14 @@ func TestAVaultThatHidesTheRemovalIsCaught(t *testing.T) {
 	if _, err := f.sess.Add(ctx, "NEW", "", []byte(testValue)); !errors.Is(err, ErrVaultUnreadable) {
 		t.Errorf("add: %v", err)
 	}
-	if _, err := f.sess.Remove(ctx, "OTHER"); !errors.Is(err, ErrVaultUnreadable) {
-		t.Errorf("remove: %v", err)
+	// The secret whose removal is hidden is the one a removal would mean, and it
+	// cannot be read: the vault is said to show a problem. Another secret that reads
+	// can still be removed.
+	if _, err := f.sess.Remove(ctx, testName); !errors.Is(err, ErrVaultUnreadable) {
+		t.Errorf("remove the one that shows an older version: %v", err)
+	}
+	if _, err := f.sess.Remove(ctx, "OTHER"); err != nil {
+		t.Errorf("remove another: %v", err)
 	}
 }
 
@@ -553,7 +618,8 @@ func TestASecretThatWasRemovedWhileItWasBeingRemovedIsSaidSo(t *testing.T) {
 		}
 		return crypto.Seal(p, r, l)
 	}
-	if _, err := f.sess.Remove(ctx, testName); !errors.Is(err, ErrRemoved) {
+	_, err := f.sess.Remove(ctx, testName)
+	if !errors.Is(err, ErrRemoved) || !errors.Is(err, store.ErrRemoved) {
 		t.Fatalf("remove: %v", err)
 	}
 	if v := f.latest(a.ID); v.Number != 2 || !v.Removed {

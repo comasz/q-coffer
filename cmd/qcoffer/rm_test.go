@@ -251,13 +251,21 @@ func TestAVaultThatHidesTheRemovalIsNoticedByLs(t *testing.T) {
 	if strings.Contains(out, cliName) || !strings.Contains(out, "OTHER_NAME") {
 		t.Errorf("stdout:\n%s", out)
 	}
-	// And a vault in that state takes no removal and no secret.
-	if code, _, errOut := f.rm(t, "OTHER_NAME"); code != 1 || !strings.Contains(errOut, "do not match what this computer has seen") ||
-		!strings.Contains(errOut, "so nothing was changed") || strings.Contains(errOut, "nothing was added") {
-		t.Errorf("rm: exit %d: %q", code, errOut)
+	// The secret that was meant may be the one that is not shown right: that is
+	// said, and not that there is no such secret. Nothing is written.
+	if code, out, errOut := f.rm(t, cliName); code != 1 || out != "" || !strings.Contains(errOut, "do not match what this computer has seen") ||
+		!strings.Contains(errOut, "so nothing was changed") || strings.Contains(errOut, "nothing was added") ||
+		strings.Contains(errOut, "no secret with this name") || !strings.Contains(errOut, `qcoffer ls --vault `+f.vault) {
+		t.Errorf("rm of the one that is not shown right: exit %d: %q %q", code, out, errOut)
 	}
+	// A vault in that state takes no new secret, but a secret that reads can still
+	// be removed: whatever else the vault shows must not stand in the way of
+	// removing one that may have leaked.
 	if code, _, _ := f.add(t, "NEW_NAME", "test-value-new"); code != 1 {
 		t.Errorf("add: exit %d", code)
+	}
+	if code, out, errOut := f.rm(t, "OTHER_NAME"); code != 0 || !strings.Contains(out, "Removed OTHER_NAME") {
+		t.Errorf("rm of another: exit %d: %q %q", code, out, errOut)
 	}
 }
 
