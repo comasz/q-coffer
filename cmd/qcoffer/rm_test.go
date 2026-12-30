@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
+	"github.com/comasz/q-coffer/internal/secrets"
+	"github.com/comasz/q-coffer/internal/seen"
 	"github.com/comasz/q-coffer/internal/settings"
 	"github.com/comasz/q-coffer/internal/store"
 )
@@ -288,6 +290,11 @@ func TestARemovalThatCannotBeWrittenDownIsReportedAsRemovedAndAsAnError(t *testi
 		!strings.Contains(errOut, "could not write down what the vault shows") || !strings.Contains(errOut, `"seen" folder`) {
 		t.Errorf("rm: exit %d: %q %q", code, out, errOut)
 	}
+	// The advice does not tell the owner to run the removal again, which would find
+	// no such secret: it says what writes the removal down.
+	if !strings.Contains(errOut, `qcoffer ls --vault `+f.vault) || strings.Contains(errOut, "run the command again") {
+		t.Errorf("the advice: %q", errOut)
+	}
 	// It is in the vault all the same, so the next look, which cannot write down
 	// the newer version either, says so instead of listing the secret.
 	code, out, errOut = f.ls(t)
@@ -319,6 +326,35 @@ func TestARemovalThatFailsBeforeTheSecretIsTouchedDoesNotSayItRemoved(t *testing
 	items, err := openVault(t, f).Items(context.Background())
 	if err != nil || len(items) != 1 || items[0].Latest != 1 {
 		t.Errorf("the vault was written to: %v, %v", items, err)
+	}
+}
+
+// What the vault kept is said to be kept whatever the error after it was. The
+// second kind of error needs a second command on this computer to write to the
+// memory at the same moment, which a test of the command cannot arrange, so the
+// decision is tried on its own.
+func TestARemovalThatTheVaultKeptIsReportedAsKeptWhateverTheError(t *testing.T) {
+	id, err := store.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := secrets.Removal{ID: id, Name: "X", Version: 2}
+	for name, c := range map[string]struct {
+		removal secrets.Removal
+		err     error
+		want    bool
+	}{
+		"removed and written down":        {kept, nil, false},
+		"removed, not written down":       {kept, secrets.ErrNotRemembered, true},
+		"removed, another version seen":   {kept, seen.ErrForked, true},
+		"removed, an older one seen":      {kept, seen.ErrRolledBack, true},
+		"not removed, nothing went wrong": {secrets.Removal{}, nil, false},
+		"not removed, the vault refused":  {secrets.Removal{}, secrets.ErrVaultUnreadable, false},
+		"not removed, not written down":   {secrets.Removal{}, secrets.ErrNotRemembered, false},
+	} {
+		if got := removalKept(c.removal, c.err); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
 	}
 }
 

@@ -174,7 +174,7 @@ func vaultAdvice(err error, vault string) string {
 	case errors.Is(err, secrets.ErrNameAmbiguous):
 		return "\nThey cannot be told apart by name, so neither was touched. Removing one of them by its item id is not built yet."
 	case errors.Is(err, secrets.ErrNotRemembered):
-		return "\nMake sure the \"" + seen.FolderName + "\" folder next to your owner keys can be written, and run the command again."
+		return "\nMake sure the \"" + seen.FolderName + "\" folder next to your owner keys can be written, then run \"qcoffer ls --vault " + vault + "\", which writes down what the vault shows."
 	}
 	return ""
 }
@@ -345,9 +345,8 @@ func runRemove(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	defer closeAll()
 	removal, err := sess.Remove(ctx, name)
-	// A secret that was removed in the vault but could not be written down is
-	// reported as removed, and as an error.
-	done := err != nil && !removal.ID.IsZero() && errors.Is(err, secrets.ErrNotRemembered)
+	// A removal that the vault kept is reported as removed, and as an error.
+	done := removalKept(removal, err)
 	if err != nil && !done {
 		return fail("%v%s", err, vaultAdvice(err, *vault))
 	}
@@ -364,6 +363,15 @@ func runRemove(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return fail("%v%s", err, vaultAdvice(err, *vault))
 	}
 	return 0
+}
+
+// removalKept says whether Remove returned an error although the vault kept the
+// removal. A removal that was kept comes back with its item, whatever went wrong
+// after that: this computer could not write it down, or what it had written down
+// disagrees. The owner must be told that the secret is gone, and not only that
+// something failed, or the next try would find no such secret.
+func removalKept(removal secrets.Removal, err error) bool {
+	return err != nil && !removal.ID.IsZero()
 }
 
 // runList runs "qcoffer ls". It returns 0 when every secret was read, 1 when the
