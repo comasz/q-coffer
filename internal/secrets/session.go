@@ -201,41 +201,50 @@ func (s *Session) Add(ctx context.Context, name, note string, value []byte) (Add
 		}
 	}
 
-	recipients := []crypto.Recipient{s.owner.Recipient(), to.Recovery}
-	sealedValue, err := s.sealChecked(value, recipients, s.lim.Value)
-	if err != nil {
-		return Added{}, err
-	}
-	sealedMeta, err := s.sealChecked(plainMeta, recipients, s.lim.Metadata)
-	if err != nil {
-		return Added{}, err
-	}
-
-	id, err := store.NewID()
-	if err != nil {
-		return Added{}, err
-	}
 	at := s.now().UTC().Truncate(time.Second)
-	rec := crypto.ItemRecord{
-		ItemID: [crypto.ItemIDSize]byte(id), Number: 1, CreatedAt: at.Unix(), Value: sealedValue, Metadata: sealedMeta,
-	}
-	sig, err := crypto.SignItemRecord(s.owner.Signing, rec)
+	rec, v, err := s.firstVersion(to, plainMeta, value, at)
 	if err != nil {
 		return Added{}, err
 	}
-	err = s.st.CreateItem(ctx, s.owner.VerifyingKey(), store.Version{
-		ItemID: id, Number: 1, Value: sealedValue, Metadata: sealedMeta, CreatedAt: at, Signature: sig,
-	}, s.lim)
-	if err != nil {
+	if err := s.st.CreateItem(ctx, s.owner.VerifyingKey(), v, s.lim); err != nil {
 		return Added{}, fmt.Errorf("the secret could not be kept: %w", err)
 	}
-	added := Added{ID: id, Version: 1, At: at, Recovery: to.Recovery, FirstLook: list.FirstLook}
+	added := Added{ID: v.ItemID, Version: 1, At: at, Recovery: to.Recovery, FirstLook: list.FirstLook}
 	// Only now, that the vault has it: a version that the vault never got must not
 	// be one it is later blamed for not showing.
 	if err := s.remember(rec); err != nil {
 		return added, fmt.Errorf("the secret was kept in the vault, but %w", err)
 	}
 	return added, nil
+}
+
+// firstVersion makes the first version of a new item with a new random id: the
+// value and the metadata sealed to the owner's key and the recovery key and
+// opened once to see that they come back, and the owner's signature on the
+// whole. It returns the record the memory is told of and the version the vault
+// is given.
+func (s *Session) firstVersion(to Recipients, plainMeta, value []byte, at time.Time) (crypto.ItemRecord, store.Version, error) {
+	recipients := []crypto.Recipient{s.owner.Recipient(), to.Recovery}
+	sealedValue, err := s.sealChecked(value, recipients, s.lim.Value)
+	if err != nil {
+		return crypto.ItemRecord{}, store.Version{}, err
+	}
+	sealedMeta, err := s.sealChecked(plainMeta, recipients, s.lim.Metadata)
+	if err != nil {
+		return crypto.ItemRecord{}, store.Version{}, err
+	}
+	id, err := store.NewID()
+	if err != nil {
+		return crypto.ItemRecord{}, store.Version{}, err
+	}
+	rec := crypto.ItemRecord{
+		ItemID: [crypto.ItemIDSize]byte(id), Number: 1, CreatedAt: at.Unix(), Value: sealedValue, Metadata: sealedMeta,
+	}
+	sig, err := crypto.SignItemRecord(s.owner.Signing, rec)
+	if err != nil {
+		return crypto.ItemRecord{}, store.Version{}, err
+	}
+	return rec, store.Version{ItemID: id, Number: 1, Value: sealedValue, Metadata: sealedMeta, CreatedAt: at, Signature: sig}, nil
 }
 
 // Removal says what [Session.Remove] did.
