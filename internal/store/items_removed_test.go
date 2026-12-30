@@ -8,6 +8,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/comasz/q-coffer/internal/vault"
 )
 
 // removal makes the owner's removal of item id as version n: sealed blobs that
@@ -131,14 +133,43 @@ func TestAGrantIsNotKeptForARemovedItem(t *testing.T) {
 	if err := s.AddVersion(ctx, z.pub, z.removal(gone, 2), itemLimits); err != nil {
 		t.Fatal(err)
 	}
-	// Nothing new for it, a newer serial included.
-	for _, serial := range []uint64{2, 3, 99} {
-		if err := s.PutGrant(ctx, g.pub, g.issue(gone, serial)); !errors.Is(err, ErrRemoved) {
-			t.Errorf("serial %d for a removed item: got %v", serial, err)
+	// No new access for it, a newer serial included: not a host, not a program,
+	// not reveal, alone or together.
+	for name, change := range map[string]func(*vault.GrantSpec){
+		"a host":         func(sp *vault.GrantSpec) { sp.Hosts, sp.Commands = []string{"api.example.com"}, nil },
+		"a program":      func(sp *vault.GrantSpec) { sp.Hosts, sp.Commands = nil, []string{"gh"} },
+		"reveal":         func(sp *vault.GrantSpec) { sp.Hosts, sp.Commands, sp.Reveal = nil, nil, true },
+		"all of them":    func(sp *vault.GrantSpec) { sp.Reveal = true },
+		"the same again": func(*vault.GrantSpec) {},
+	} {
+		for _, serial := range []uint64{2, 3, 99} {
+			if err := s.PutGrant(ctx, g.pub, g.issue(gone, serial, change)); !errors.Is(err, ErrRemoved) {
+				t.Errorf("%s, serial %d, for a removed item: got %v", name, serial, err)
+			}
 		}
 	}
 	if n := countGrants(t, s); n != 1 {
 		t.Fatalf("%d grants are stored, want only the one from before", n)
+	}
+	// A grant that allows nothing adds nothing, and is how the owner ends an agent's
+	// access to an item that is gone. Asking every time changes none of that.
+	nothing := func(sp *vault.GrantSpec) { sp.Hosts, sp.Commands = nil, nil }
+	if err := s.PutGrant(ctx, g.pub, g.issue(gone, 2, nothing)); err != nil {
+		t.Fatalf("a grant that allows nothing: %v", err)
+	}
+	if err := s.PutGrant(ctx, g.pub, g.issue(gone, 3, nothing, func(sp *vault.GrantSpec) { sp.AskEveryTime = true })); err != nil {
+		t.Fatalf("a grant that allows nothing and asks every time: %v", err)
+	}
+	// The serial rule still holds for it.
+	if err := s.PutGrant(ctx, g.pub, g.issue(gone, 3, nothing)); !errors.Is(err, ErrConflict) {
+		t.Errorf("the same serial again: got %v", err)
+	}
+	if got, err := s.CurrentGrant(ctx, g.pub, g.hash, gone); err != nil || got.Grant.Serial != 3 || len(got.Grant.Hosts) != 0 || len(got.Grant.Commands) != 0 {
+		t.Errorf("the current grant: %+v, %v", got.Grant, err)
+	}
+	// And a grant that allows something after it is still refused.
+	if err := s.PutGrant(ctx, g.pub, g.issue(gone, 4)); !errors.Is(err, ErrRemoved) {
+		t.Errorf("a grant that allows something after the ending one: got %v", err)
 	}
 	// A live item is untouched by it.
 	if err := s.PutGrant(ctx, g.pub, g.issue(live, 1)); err != nil {

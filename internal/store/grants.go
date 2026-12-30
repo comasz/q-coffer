@@ -62,7 +62,8 @@ func (sg SignedGrant) verify(owner crypto.VerifyingKey) error {
 // PutGrant stores a grant the owner made. It is kept only if the owner signed
 // it (owner is the owner's verifying key: ErrUnsigned or ErrBadSignature
 // otherwise), if it is whole (ErrInvalid), if its item is stored (ErrNotFound)
-// if its item has not been removed by its owner (ErrRemoved) and if its serial
+// if its item has not been removed by its owner, unless the grant allows nothing
+// (ErrRemoved: see below) and if its serial
 // is above every serial stored for the same agent and item
 // (ErrConflict). The last rule is what makes a newer grant replace an older one
 // for good: the older rows stay as history, but a grant with a lower or the same
@@ -106,9 +107,12 @@ func (s *Store) PutGrant(ctx context.Context, owner crypto.VerifyingKey, sg Sign
 	if err != nil {
 		return fmt.Errorf("could not store the grant: %w", err)
 	}
-	// A removed item keeps no new access: the owner's removal is the last version
-	// of the item, and a grant made after it could only be used to read what the
-	// owner took away.
+	// A removed item gets no new access: the owner's removal is the last version of
+	// the item, and a grant that allows something could only be used to read what
+	// the owner took away. A grant that allows nothing (no host, no program, no
+	// reveal) adds nothing, and it is how the owner ends an agent's access, which
+	// must still be possible for an item that is gone: the agent's grants from
+	// before the removal are not withdrawn by it.
 	var latest int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM item_versions WHERE item_id = ?`, g.ItemID[:]).Scan(&latest); err != nil {
 		return fmt.Errorf("could not store the grant: %w", err)
@@ -117,7 +121,7 @@ func (s *Store) PutGrant(ctx context.Context, owner crypto.VerifyingKey, sg Sign
 	if err != nil {
 		return fmt.Errorf("could not store the grant: %w", err)
 	}
-	if gone {
+	if gone && (len(g.Hosts) > 0 || len(g.Commands) > 0 || g.Reveal) {
 		return ErrRemoved
 	}
 	var newest sql.NullInt64
