@@ -60,6 +60,7 @@ func TestDotenvReadsTheCommonForms(t *testing.T) {
 		{"escapes in double quotes", `A="x\ny\rz\tw\"q\\"` + "\n", []pair{{"A", "x\ny\rz\tw\"q\\"}}},
 		{"nothing is expanded in double quotes", `A="$HOME ${X}"` + "\n", []pair{{"A", "$HOME ${X}"}}},
 		{"single quotes keep everything", `A='a\nb "c" $D'` + "\n", []pair{{"A", `a\nb "c" $D`}}},
+		{"a backslash before the closing single quote", `A='C:\temp\'` + "\nB='x\\\\'\n", []pair{{"A", `C:\temp\`}, {"B", `x\\`}}},
 		{"a hash inside quotes", "A=\"a # b\"\nB='c # d'\n", []pair{{"A", "a # b"}, {"B", "c # d"}}},
 		{"a comment after a closing quote", "A=\"a\" # c\nB='b'#c\n", []pair{{"A", "a"}, {"B", "b"}}},
 		{"a value over lines", "A=\"line one\nline two\"\nB=2\n", []pair{{"A", "line one\nline two"}, {"B", "2"}}},
@@ -366,6 +367,25 @@ func TestDotenvSingleQuotesKeepEveryByte(t *testing.T) {
 		d := parseOK(t, "A='"+v+"'\n")
 		if len(d.Entries) != 1 || string(d.Entries[0].Value) != v {
 			t.Errorf("%q came back as %q", v, pairs(d))
+		}
+	}
+}
+
+// A quoted value is made in one buffer of the size it can have at most, so that
+// no copy of a part of it is left behind by a buffer that grew.
+func TestDotenvQuotedValuesAreMadeInOneBuffer(t *testing.T) {
+	long := strings.Repeat("test-value-", 5)
+	for in, raw := range map[string]int{
+		`A="` + long + `"` + "\n":       len(long),
+		`A='` + long + `'` + "\n":       len(long),
+		`A="a\nb\\c\"d"` + "\n":         len(`a\nb\\c\"d`),
+		"A=\"one\r\ntwo\r\nthree\"\r\n": len("one\r\ntwo\r\nthree"),
+		"A='x\ny'\n":                    len("x\ny"),
+		"A='C:\\temp\\'\nB='x'\n":       len(`C:\temp\`),
+	} {
+		d := parseOK(t, in)
+		if len(d.Entries) == 0 || cap(d.Entries[0].Value) != raw {
+			t.Errorf("%q: the value has room for %d bytes, want %d", in, cap(d.Entries[0].Value), raw)
 		}
 	}
 }

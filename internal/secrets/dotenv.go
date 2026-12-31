@@ -333,7 +333,14 @@ func (p *dotenvParser) value(start int) ([]byte, error) {
 // quoted reads up to the closing quote, which it consumes. In double quotes the
 // escapes are read, and in both a CRLF is one LF.
 func (p *dotenvParser) quoted(start int, quote byte) ([]byte, error) {
-	var v []byte
+	// The closing quote is found first so that the value is made in one buffer of
+	// the size it can have at most (escapes and CRLF only make it shorter): a
+	// buffer that grew would leave copies of a part of the value behind.
+	end := p.closing(quote)
+	if end < 0 {
+		return nil, p.fail(start, whyUnclosed)
+	}
+	v := make([]byte, 0, end-p.pos)
 	for !p.atEnd() {
 		c := p.peek()
 		switch {
@@ -352,9 +359,6 @@ func (p *dotenvParser) quoted(start int, quote byte) ([]byte, error) {
 			p.line++
 			v = append(v, '\n')
 		case c == '\\' && quote == '"':
-			if p.pos+1 >= len(p.data) {
-				return v, p.fail(start, whyUnclosed)
-			}
 			var r byte
 			switch p.data[p.pos+1] {
 			case 'n':
@@ -378,6 +382,21 @@ func (p *dotenvParser) quoted(start int, quote byte) ([]byte, error) {
 		}
 	}
 	return v, p.fail(start, whyUnclosed)
+}
+
+// closing is the place of the quote that closes a value which starts at the
+// position, or -1. In double quotes a backslash belongs together with the byte
+// after it, so that an escaped quote does not close the value.
+func (p *dotenvParser) closing(quote byte) int {
+	for i := p.pos; i < len(p.data); i++ {
+		switch c := p.data[i]; {
+		case c == quote:
+			return i
+		case c == '\\' && quote == '"':
+			i++
+		}
+	}
+	return -1
 }
 
 // afterQuote reads what follows a closing quote: blanks and then a comment or the
