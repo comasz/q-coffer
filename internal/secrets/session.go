@@ -487,18 +487,7 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 		}
 		out.Entries = append(out.Entries, e)
 	}
-	// What was seen and is not shown now. The ones seen for the first time in this
-	// call are in the list, so they are not here.
-	for _, id := range s.mem.IDs() {
-		if present[id] {
-			continue
-		}
-		v, _ := s.mem.Highest(id)
-		out.Problems = append(out.Problems, Problem{
-			ID:  store.ID(id),
-			Err: fmt.Errorf("%w (this computer has seen version %d of it)", ErrItemGone, v.Number),
-		})
-	}
+	out.Problems = append(out.Problems, s.goneProblems(present)...)
 	sort.Slice(out.Entries, func(i, j int) bool {
 		a, b := out.Entries[i], out.Entries[j]
 		if a.Name != b.Name {
@@ -507,6 +496,24 @@ func (s *Session) List(ctx context.Context) (Listing, error) {
 		return bytes.Compare(a.ID[:], b.ID[:]) < 0
 	})
 	return out, nil
+}
+
+// goneProblems are the secrets this computer has seen that the vault does not
+// show now: present holds the ids it does show. The ones seen for the first time
+// in the same call are in present, so they are not here.
+func (s *Session) goneProblems(present map[seen.ID]bool) []Problem {
+	var out []Problem
+	for _, id := range s.mem.IDs() {
+		if present[id] {
+			continue
+		}
+		v, _ := s.mem.Highest(id)
+		out = append(out, Problem{
+			ID:  store.ID(id),
+			Err: fmt.Errorf("%w (this computer has seen version %d of it)", ErrItemGone, v.Number),
+		})
+	}
+	return out
 }
 
 // Secret is an opened secret.
@@ -545,37 +552,44 @@ func (s *Session) Open(ctx context.Context, id store.ID) (Secret, error) {
 // is older than one seen, or that is the owner's removal of the item
 // ([ErrRemoved]).
 func (s *Session) read(ctx context.Context, id store.ID, withValue bool) (Entry, []byte, error) {
+	e, value, _, err := s.readVersion(ctx, id, withValue)
+	return e, value, err
+}
+
+// readVersion is read, and it returns the version it read too, as the vault
+// holds it (sealed): what an export writes.
+func (s *Session) readVersion(ctx context.Context, id store.ID, withValue bool) (Entry, []byte, store.Version, error) {
 	v, err := s.st.Latest(ctx, s.owner.VerifyingKey(), id)
 	if err != nil {
-		return Entry{}, nil, err
+		return Entry{}, nil, store.Version{}, err
 	}
 	if err := s.remember(crypto.ItemRecord{
 		ItemID: [crypto.ItemIDSize]byte(id), Number: v.Number, CreatedAt: v.CreatedAt.Unix(), Value: v.Value, Metadata: v.Metadata,
 		Removed: v.Removed,
 	}); err != nil {
-		return Entry{}, nil, err
+		return Entry{}, nil, store.Version{}, err
 	}
 	// The owner's removal is the newest version: what it holds is not opened, and
 	// whatever the vault shows in its place is not the secret.
 	if v.Removed {
-		return Entry{}, nil, ErrRemoved
+		return Entry{}, nil, store.Version{}, ErrRemoved
 	}
 	plainMeta, err := crypto.Open(v.Metadata, s.owner.Identity, s.lim.Metadata)
 	if err != nil {
-		return Entry{}, nil, fmt.Errorf("its name and note do not open with your owner key: %w", err)
+		return Entry{}, nil, store.Version{}, fmt.Errorf("its name and note do not open with your owner key: %w", err)
 	}
 	defer clear(plainMeta)
 	meta, err := decodeMeta(plainMeta)
 	if err != nil {
-		return Entry{}, nil, err
+		return Entry{}, nil, store.Version{}, err
 	}
 	e := Entry{ID: id, Name: meta.Name, Note: meta.Note, Version: v.Number, Changed: v.CreatedAt}
 	if !withValue {
-		return e, nil, nil
+		return e, nil, v, nil
 	}
 	value, err := crypto.Open(v.Value, s.owner.Identity, s.lim.Value)
 	if err != nil {
-		return Entry{}, nil, fmt.Errorf("its value does not open with your owner key: %w", err)
+		return Entry{}, nil, store.Version{}, fmt.Errorf("its value does not open with your owner key: %w", err)
 	}
-	return e, value, nil
+	return e, value, v, nil
 }
