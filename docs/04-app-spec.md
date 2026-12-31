@@ -54,7 +54,7 @@ qcoffer run --secret NAME -- command ...
 qcoffer http --secret NAME https://api.example.com/...
 qcoffer mcp                  # the MCP server for agents
 qcoffer import .env          # add every NAME=value of a .env file, all or none (see below)
-qcoffer export DIR           # encrypted backup as age files
+qcoffer export DIR           # a copy of the secrets, still encrypted, as age files in a folder (see below)
 qcoffer serve                # start the vault's server (see below)
 qcoffer audit verify         # check the audit chain (see below)
 qcoffer lock                 # refuse all agent requests until unlocked
@@ -102,7 +102,7 @@ The owner's two private keys are on the device that set the vault up, in `--keys
 
 **A keychain that is there and says no is never a reason to keep a key somewhere weaker.** A keychain that is locked, that was told not to allow access, or that does not answer within `keys.keychain_timeout` (a minute: it may be waiting for the owner to unlock it) is an error that says so and what to do: unlock it and run the command again, or set `keys.storage` to `"file"` if the owner wants plain files. `auto` falls back only for a computer that has no keychain; that decision is the owner's to make for one that has.
 
-**What wrapping protects, and what it does not.** A copy of the keys folder alone, from a backup, a synced folder or a copied disk, opens nothing. A program that runs as the same user while the keychain is unlocked can ask the keychain for the key, as q-coffer does, so wrapping is not a protection from the owner's own computer being taken over (see the [security model](../SECURITY_MODEL.md)). The cost is that **the keys are tied to the keychain**: if it is reset, or the folder is copied to another computer, the keys cannot be opened and are not made again, because a new key would not open the old file. The recovery kit still opens every secret (see [the recovery kit](#the-recovery-kit); the export that it opens, `qcoffer export`, is not built yet), and a new vault can be started.
+**What wrapping protects, and what it does not.** A copy of the keys folder alone, from a backup, a synced folder or a copied disk, opens nothing. A program that runs as the same user while the keychain is unlocked can ask the keychain for the key, as q-coffer does, so wrapping is not a protection from the owner's own computer being taken over (see the [security model](../SECURITY_MODEL.md)). The cost is that **the keys are tied to the keychain**: if it is reset, or the folder is copied to another computer, the keys cannot be opened and are not made again, because a new key would not open the old file. The recovery kit still opens every secret (see [the recovery kit](#the-recovery-kit); the export that it opens is `qcoffer export`, see [below](#the-cli)), and a new vault can be started.
 
 **`qcoffer keys check`** opens the owner's keys, says how they are kept, and prints the fingerprint of the owner key (it holds nothing secret and is the one on the recovery kit), so that the owner can see that the keys still open before they are needed. It changes nothing and never makes the folder, except that a key file that other users could read is made private, as every use of the keys does.
 
@@ -155,6 +155,31 @@ At most `limits.max_import_bytes` bytes (1 MiB) are read, into one buffer that i
 What happens next is `add`, for the whole list at once: the vault is checked to be the owner's, the recovery key is taken through the record the owner signed, the vault is read once to see that no name is used (and a vault that holds a secret that cannot be read refuses, as for `add`), then every value and every name is sealed to the owner's key and the recovery key only, opened once to see that it comes back, and signed. **Only then is the vault given anything, and it gets everything in one transaction**: a secret that cannot be kept, or a failure half way, leaves the vault exactly as it was, and an error names the line it is about. All the new secrets carry the same time. The secrets that were kept are then written down in what this computer has seen of the vault; if that cannot be done they are in the vault all the same, and the command says so and exits 1, as `add` does. It exits 0 when the secrets were kept, 1 when they were not, and 2 for a mistake in the command line.
 
 The command prints each name with the first eight characters of its item id and its line, who the secrets were sealed to (the recovery key's fingerprint, as `add` prints it), and never a value. An error holds a line number and a fixed reason, never a name or a value from the file, with one exception: the names that the vault uses already are printed, because the owner has to remove or rename them, and `ls` prints the same names. **The file is not changed or removed.** It still holds every value in plain text, and the command says so: delete it once `qcoffer ls` shows what is expected, and keep it out of version control. Not built yet: JSON files, format hints that suggest allowed hosts, and a way to import over secrets that exist (replacing one is a new version, which is not built).
+
+**`qcoffer export`** writes a copy of the secrets to a folder, all of them or none:
+
+```
+qcoffer export DIR --vault FILE [--keys-dir DIR] [--config qcoffer.toml]
+```
+
+The copy is what the vault holds, not a new encryption: for each secret that is not removed, the sealed value and the sealed name and note, as the owner signed them, each with its two header bytes taken off (`AgeFile`), so that each is an ordinary age file. Both are sealed to the owner's key and the recovery key, so the age tool opens them with either. Nothing is decrypted to write them, and nothing is sealed again, so two exports of one vault are the same bytes, and a copy is no more than what the vault file holds (a person who gets the folder gets what a person who gets the vault gets, and no more).
+
+```
+DIR/
+  0123456789abcdef0123456789abcdef.age       the value of one secret
+  0123456789abcdef0123456789abcdef.meta.age  its name and note: {"v":1,"name":"...","note":"..."}
+  README.txt                                 how to open them without q-coffer
+```
+
+A secret is written under its item id, which is random, and never under its name, so a file name tells nothing; the name is in the `.meta.age` file, sealed like the value. `README.txt` says how many secrets there are and the date (UTC), and how to open a file: put the recovery key, the one line from the kit that starts with `AGE-SECRET-KEY-PQ-1`, in a file, and run `age -d -i recovery.key FILE` with age 1.3 or newer. It names no secret. A test opens an export with the age tool and the key from the kit alone, and with the owner's identity file, and `task test-interop` runs it (`QCOFFER_TEST_REQUIRE_AGE` makes a missing tool a failure, as in CI).
+
+Before anything is written, every secret is read as `ls` reads it, its signature is checked with the owner's key from this computer, and its value and its name are opened once with the owner's key and erased again, so that an export of something that does not open is never made. It is compared with what this computer has seen of the vault, and written down as `ls` does. **It is all or none**: a secret that does not check out, a secret that this computer has seen and the vault no longer shows, and a vault that shows an older version than before all stop the export, and each is said by its item id. A copy that quietly left a secret out would look whole, and be found short when it is needed. A vault with nothing to export is refused too.
+
+The folder is made, with mode 0700, if it is not there, and otherwise it must be empty, and not a link: an export is never mixed with other files, and no file is ever written over another. Every file is written whole and flushed, with mode 0600, and the README last. If anything fails, the files this run wrote are taken away again, and so is the folder if this run made it, so a folder with a README is a whole export.
+
+It prints how many secrets were written, whom they are sealed to (the recovery key's fingerprint, to compare with the kit) and one example command, and never a name or a value. If the recovery key cannot be checked through the owner's record, the files are still written (they are what the owner signed) and the command says so and ends with an error.
+
+The copy holds the newest version of each secret on the day. A secret that was removed is not in it, and neither are the older versions of any secret. The files are as secret as the vault file, since the recovery key opens them: keep the folder apart from the recovery kit. Not built yet: names in the clear on request (a person can list them with a loop, which the README shows), an export of older versions, and the daily backup to a folder that the owner chooses.
 
 **`qcoffer ls`** lists the secrets:
 
@@ -307,7 +332,7 @@ Settings → **Add a device** shows a QR code. Scanning it from the new device s
 ## Import and export
 
 - **Import:** `.env` files (`qcoffer import`, see [the CLI](#the-cli)) and simple JSON (not built). Each value is encrypted on the device before upload. Format hints suggest allowed hosts (not built).
-- **Export:** a folder of age files plus a readable index, all encrypted. The export README explains how to decrypt with the standard `age` tool and the recovery kit, without q-coffer.
+- **Export:** `qcoffer export DIR` (see [the CLI](#the-cli)): a folder of age files, two for each secret, all encrypted, and a README that explains how to decrypt them with the standard `age` tool and the recovery kit, without q-coffer. The names are not in the clear: the index is each secret's own `.meta.age` file.
 - **Backups:** an optional daily encrypted backup to a folder the owner chooses.
 
 ## Alerts
