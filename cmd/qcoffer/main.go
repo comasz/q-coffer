@@ -55,6 +55,8 @@ func runWith(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return runAdd(ctx, args[1:], stdin, stdout, stderr)
 	case "import":
 		return runImport(ctx, args[1:], stdin, stdout, stderr)
+	case "export":
+		return runExport(ctx, args[1:], stdout, stderr)
 	case "ls", "list":
 		return runList(ctx, args[1:], stdout, stderr)
 	case "rm":
@@ -80,6 +82,7 @@ Usage:
 Commands:
   add       Add a secret to the vault (the value comes from the standard input)
   audit     Check the audit log of a vault (audit verify)
+  export    Write a copy of your secrets, still encrypted, as age files in a folder
   import    Add every NAME=value of a .env file as a secret, all or none
   init      Set a new vault up: the owner's keys and the recovery kit
   keys      Look after the owner's keys on this computer (keys check, keys protect)
