@@ -115,31 +115,48 @@ func (v Version) verify(owner crypto.VerifyingKey) error {
 // with ErrExists and nothing is changed. The first version of an item is never a
 // removal.
 func (s *Store) CreateItem(ctx context.Context, owner crypto.VerifyingKey, v Version, lim ItemLimits) error {
-	if v.Number != 1 {
-		return fmt.Errorf("%w: the first version of an item is number 1", ErrInvalid)
+	return s.CreateItems(ctx, owner, []Version{v}, lim)
+}
+
+// CreateItems stores several new items, each with its first version, in one
+// transaction: all of them or none. Every version is checked as CreateItem checks
+// one, and all of them before the first is written, so a version that is not fit
+// to keep, or not signed by the owner, leaves the vault as it was. An id that is
+// already an item, or that is given twice, is ErrExists and nothing is changed.
+// An empty list is ErrInvalid.
+func (s *Store) CreateItems(ctx context.Context, owner crypto.VerifyingKey, versions []Version, lim ItemLimits) error {
+	if len(versions) == 0 {
+		return fmt.Errorf("%w: there is nothing to store", ErrInvalid)
 	}
-	if v.Removed {
-		return fmt.Errorf("%w: an item cannot start with its own removal", ErrInvalid)
-	}
-	if err := v.check(lim); err != nil {
-		return err
-	}
-	if err := v.verify(owner); err != nil {
-		return err
+	for _, v := range versions {
+		if v.Number != 1 {
+			return fmt.Errorf("%w: the first version of an item is number 1", ErrInvalid)
+		}
+		if v.Removed {
+			return fmt.Errorf("%w: an item cannot start with its own removal", ErrInvalid)
+		}
+		if err := v.check(lim); err != nil {
+			return err
+		}
+		if err := v.verify(owner); err != nil {
+			return err
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("could not store the item: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // a failed rollback leaves nothing to undo
-	if _, err := tx.ExecContext(ctx, `INSERT INTO items (id, created_at) VALUES (?, ?)`, v.ItemID[:], v.CreatedAt.Unix()); err != nil {
-		if isDuplicate(err) {
-			return ErrExists
+	for _, v := range versions {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO items (id, created_at) VALUES (?, ?)`, v.ItemID[:], v.CreatedAt.Unix()); err != nil {
+			if isDuplicate(err) {
+				return ErrExists
+			}
+			return fmt.Errorf("could not store the item: %w", err)
 		}
-		return fmt.Errorf("could not store the item: %w", err)
-	}
-	if err := insertVersion(ctx, tx, v); err != nil {
-		return err
+		if err := insertVersion(ctx, tx, v); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("could not store the item: %w", err)

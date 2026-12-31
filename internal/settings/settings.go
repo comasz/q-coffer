@@ -24,6 +24,15 @@ const (
 // which refuses larger limits), not a setting.
 const maxRecipientsPerFile = 1024
 
+// The bounds of the import limits: a file of at least 1 KiB and at most 64 MiB,
+// and at most 4096 secrets (the lowest is 1, which the greater-than-zero check
+// already gives).
+const (
+	minImportBytes   = 1 << 10
+	maxImportBytes   = 64 << 20
+	maxImportSecrets = 4096
+)
+
 // Duration is a time.Duration written in a settings file as a string such as "8h" or "10m".
 type Duration time.Duration
 
@@ -153,11 +162,16 @@ const (
 // MaxMetadataBytes are the largest secret and the largest name, note and
 // settings blob before encryption. MaxRecipients is the most recipients one
 // item is sealed for (owner, recovery and agents), at most 1024.
+// MaxImportBytes is the largest file "qcoffer import" reads, between 1 KiB and
+// 64 MiB, and MaxImportSecrets the most secrets one import may add, between 1 and
+// 4096: an import is read whole and kept or refused whole, so both are bounded.
 type Limits struct {
 	MaxSecretBytes   int `toml:"max_secret_bytes"`
 	MaxMetadataBytes int `toml:"max_metadata_bytes"`
 	MaxRequestBytes  int `toml:"max_request_bytes"`
 	MaxRecipients    int `toml:"max_recipients"`
+	MaxImportBytes   int `toml:"max_import_bytes"`
+	MaxImportSecrets int `toml:"max_import_secrets"`
 }
 
 // Store controls how the vault database is opened.
@@ -254,6 +268,8 @@ func Default() Settings {
 			MaxMetadataBytes: 16 * 1024,
 			MaxRequestBytes:  1 << 20,
 			MaxRecipients:    32,
+			MaxImportBytes:   1 << 20,
+			MaxImportSecrets: 256,
 		},
 		Store: Store{BusyTimeout: Duration(5 * time.Second)},
 		Audit: Audit{PageSize: 500},
@@ -407,6 +423,8 @@ func (s Settings) Validate() error {
 		"limits.max_metadata_bytes":       s.Limits.MaxMetadataBytes,
 		"limits.max_request_bytes":        s.Limits.MaxRequestBytes,
 		"limits.max_recipients":           s.Limits.MaxRecipients,
+		"limits.max_import_bytes":         s.Limits.MaxImportBytes,
+		"limits.max_import_secrets":       s.Limits.MaxImportSecrets,
 		"break_glass.max_failed_attempts": s.BreakGlass.MaxFailures,
 	} {
 		if v <= 0 {
@@ -417,6 +435,12 @@ func (s Settings) Validate() error {
 	// would let an item be sealed that nobody could ever open.
 	if s.Limits.MaxRecipients > maxRecipientsPerFile {
 		return fmt.Errorf("limits.max_recipients must not be more than %d, the most one encrypted item can be sealed for", maxRecipientsPerFile)
+	}
+	if s.Limits.MaxImportBytes < minImportBytes || s.Limits.MaxImportBytes > maxImportBytes {
+		return fmt.Errorf("limits.max_import_bytes must be between %d and %d", minImportBytes, maxImportBytes)
+	}
+	if s.Limits.MaxImportSecrets > maxImportSecrets {
+		return fmt.Errorf("limits.max_import_secrets must not be more than %d", maxImportSecrets)
 	}
 	if s.BreakGlass.ShowFor <= 0 || s.BreakGlass.LockoutFor <= 0 || s.BreakGlass.DrillInterval <= 0 {
 		return errors.New("break_glass.show_for, lockout_for and drill_interval must be longer than zero")
