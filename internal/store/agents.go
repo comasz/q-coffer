@@ -14,8 +14,10 @@ import (
 // device made the entry id, sealed the label and signed the record, and the vault
 // checks the signature before it keeps anything.
 type NewAgent struct {
-	// ID is the vault's id for the agent's key entry. The owner's device makes it
-	// at random ([NewID]), because the owner signs it.
+	// ID is the vault's id for the agent's key entry. The owner's device chooses it,
+	// because the owner signs it. The vault's pairing addresses take the id of the
+	// pairing request that the owner approved ([crypto.PairingRequest.ID]), so that
+	// the agent knows the id of its key before it is approved.
 	ID ID
 	// Signing and Recipient are the agent's two public keys, as it sent them in its
 	// pairing request.
@@ -115,6 +117,11 @@ type TrustedAgent struct {
 	// Label is the agent's sealed name, exactly as the owner signed it. Only the
 	// owner's device and the recovery key can open it.
 	Label []byte
+	// Signature is the owner's signature on the record of the fields above
+	// ([crypto.SignAgentRecord]), which has been checked with the owner's key that
+	// this agent was read with. It is there so that the agent can check it again,
+	// with the owner's key as it holds it, and keep it.
+	Signature []byte
 }
 
 // AgentProblem is an agent entry that cannot be trusted, and why: the error is one
@@ -260,7 +267,10 @@ func (raw rawAgent) check(owner crypto.VerifyingKey) (TrustedAgent, error) {
 	if _, err := crypto.AgeFile(raw.label); err != nil {
 		return TrustedAgent{}, fmt.Errorf("%w: an agent's label is not a sealed message", ErrCorrupt)
 	}
-	a := TrustedAgent{ID: raw.id, Signing: signing, Recipient: recipient, ApprovedAt: time.Unix(raw.approvedAt.Int64, 0).UTC(), Label: raw.label}
+	a := TrustedAgent{
+		ID: raw.id, Signing: signing, Recipient: recipient, ApprovedAt: time.Unix(raw.approvedAt.Int64, 0).UTC(),
+		Label: raw.label, Signature: raw.signature,
+	}
 	rec := crypto.AgentRecord{KeyID: raw.id, ApprovedAt: raw.approvedAt.Int64, Signing: signing, Recipient: recipient, Label: raw.label}
 	if err := crypto.VerifyAgentRecord(owner, rec, raw.signature); err != nil {
 		if errors.Is(err, crypto.ErrBadAgentRecord) {
