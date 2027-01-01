@@ -140,7 +140,7 @@ A verifying key is also written as text: the unpadded URL-safe base64 of RFC 464
 | Grant | `q-coffer/v1/grant` | The owner's permission for an agent to use a secret |
 | Request | `q-coffer/v1/request` | One request to the vault, by the agent or device that makes it |
 | Audit | `q-coffer/v1/audit` | One entry of the audit log, by the server |
-| Pairing | `q-coffer/v1/pairing` | The pairing of a new agent or device |
+| Pairing | `q-coffer/v1/pairing` | An agent's request to be paired (by the agent), and the owner's record of an approved agent (by the owner); a new device will use it too. See [Pairing records](#pairing-records) |
 | Release | `q-coffer/v1/release` | The approval that releases a share of a break-glass key |
 | Item | `q-coffer/v1/item` | One stored version of a secret, or the owner's removal of it, by the owner |
 | Recipient | `q-coffer/v1/recipient` | The owner's statement of which public key the recovery role and the break-glass role seal to |
@@ -250,6 +250,50 @@ The signature is an ordinary `Sign` for the purpose `q-coffer/v1/recipient`. The
 **How the vault is read.** The vault keeps one record for each role and serial, and the key itself in its list of public keys. A reader takes the record with the highest serial for the role, rebuilds the record from the key entry that record names, and checks the signature; it never falls back to an older record. A role with no record is refused, and so is a key entry that is not there, that has no recipient, or that is of another kind. A key in the list that no record names is never used: someone who can write the file can add as many as they like.
 
 **What it does not say.** That the record is the newest: an older record, shown again with its own signature, still checks out, and a reader that remembers the highest serial it has seen for a role would notice (nothing replaces these keys yet, so there is only serial 1). It does not cover the owner's own key, which the owner's device takes from its own identity and never from the vault, or the keys of agents, which the owner approves one by one when an agent is paired. The recovery kit carries the fingerprint of the recovery key on paper, which nobody who holds the computer or the vault can change, so the owner can compare it with the one the vault reports (`qcoffer keys check --vault`).
+
+## Pairing records
+
+An agent is paired in two signed steps: the agent asks, and the owner approves. Both steps are signed for the purpose `q-coffer/v1/pairing`, and each is a record of its own kind (7 and 8), so that a signature on one is never a signature on the other, even when the same key makes both (a test tries it). What happens between the two steps, where the request waits and how the owner's device is shown it, is in [the agent access spec](02-agent-access-spec.md#pairing-a-new-agent).
+
+**The request.** `SignPairingRequest` is what an agent does with its own signing key. It signs exactly 154 bytes of fixed fields and then its label after one length byte, so no field can lend a byte to its neighbour:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | The record format, 1 |
+| 1 | 1 | The kind of record, 7: a pairing request |
+| 2 | 8 | The time, in seconds since 1970, big endian |
+| 10 | 16 | The nonce, 16 random bytes that are never zeros |
+| 26 | 64 | SHA-512 of the binary form of the agent's verifying key (the hash that names the agent in a grant) |
+| 90 | 64 | SHA-512 of the text of the agent's recipient |
+| 154 | 1 + n | The label: its length, then its bytes |
+
+`VerifyPairingRequest` checks that the request is whole, then the signature with **the key the request itself names**, then the time (within `requests.max_clock_skew` of the clock it is given; there is no way to check a request without a clock, and the signature comes before the time so that a forged request is never reported as merely old). A request that is not whole, or that is signed with another key than the one it names, is refused when signing.
+
+**A request proves that its sender holds the key it names, and nothing more.** Anybody can make a request with a key of their own and it checks out; the control is in the tests. It is not trust, and the owner does not approve an agent because its request verifies. What makes a request the right one is the **code**, and for more care the key's fingerprint, compared with what the agent shows on its own screen.
+
+**The code and the id.** `PairingCode` is 6 to 12 digits (the setting `pairing.code_digits`, 6 by default), written with leading zeros, taken from SHA-512 of the label `q-coffer/v1/pairing-code`, a zero byte and the signed bytes (the first 8 bytes of the hash as a number, reduced to the digits). It is derived, so nobody picks the code of a request, and it does not depend on the signature, which is randomised: the agent works it out from its own request before it sends it, and the owner's device works it out from the request it receives, and the two show the same digits only if they hold the same request, in every field. The id (`PairingRequest.ID`) is the first 16 bytes of SHA-512 of `q-coffer/v1/pairing-id`, a zero byte and the signed bytes: the same request sent twice is one request. Both are pinned by known answers worked out with Python's hashlib, so an agent and an owner's device of different versions of q-coffer show the same code.
+
+**What the code does not do.** It is a comparison made by a person, not a secret and not a password, and six digits are a million codes. Somebody who can make requests and is willing to try about a million of them, which takes minutes, can find one with the same code as a request they have seen, so the code keeps honest mistakes and casual attackers out and nothing more. In personal mode the only one who can reach the vault is somebody on the same computer and the vault takes at most `pairing.max_pending` requests at a time; in server mode, and against a vault that is itself the attacker, the check that cannot be ground is the fingerprint of the agent's key, and the owner is shown both. A longer code (`pairing.code_digits`, up to 12) makes grinding a million times harder for each digit added.
+
+**The label** is what the agent calls itself, 1 to 64 bytes of letters, marks, numbers, punctuation, symbols and the ordinary space, with no space at either end (`ValidPairingLabel`). Control characters, invisible formatting characters such as zero-width marks and the direction overrides that reorder text, line and paragraph separators and every other kind of space are refused, so that what the owner is shown is plain text without the characters that move or reorder what is around it. Letters of right-to-left scripts are allowed, and beside digits or punctuation they can change the order in which those are shown, so a screen shows the label apart from the code and the fingerprint. A mark (an accent, a variation selector) must follow a character it can combine with, not the start of the label or a space, where it would attach itself to whatever is shown before the label, and at least one character must show: a label of the fillers that some scripts have for blanks (the Braille blank and the Hangul fillers), or of marks alone, is refused. It proves nothing, and it does not stop a label looking like another: letters of another alphabet that look alike, or a filler among other text, are allowed. That is why the label is never what the owner decides on.
+
+**The owner's record.** `SignAgentRecord` is what the owner's device does when the owner approves an agent. It signs exactly 218 bytes:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 1 | The record format, 1 |
+| 1 | 1 | The kind of record, 8: an approved agent |
+| 2 | 16 | The vault's id for the agent's key entry, made at random by the owner's device, never zeros |
+| 18 | 8 | The time of approval, big endian, 1 or more |
+| 26 | 64 | SHA-512 of the binary form of the agent's verifying key |
+| 90 | 64 | SHA-512 of the text of the agent's recipient |
+| 154 | 64 | SHA-512 of the whole sealed label, its two header bytes included |
+
+The label is the agent's name as the owner chose it, sealed to the owner and the recovery key like the name of a secret. It is in the record through its hash so that whoever stores the record cannot give an agent another agent's name, which would make the owner revoke the wrong one. The signature is an ordinary `Sign` for the purpose `q-coffer/v1/pairing`. Signing refuses a record that is not whole (`ErrBadAgentRecord`) and a label that is not a sealed message as `Seal` makes it; checking refuses the same fields before it looks at the signature, and says "the signature does not match" for everything else: another key, another recipient, another entry, another time, a label changed in any bit, another signer.
+
+**How the vault is read.** The vault keeps the agent's two public keys in its list of keys, which anyone who can write the file can change, so a device takes an agent's recipient or verifying key only through this record, checked with the owner's key from its own key folder (or, for the agent itself, the key the owner gave it), never one from the vault. A key in the list that no record names is not an approved agent. See [the vault database](04-app-spec.md#the-vault-database) for how it is stored.
+
+**What it does not say.** That the agent is still approved: revoking an agent is a later record, not built yet, and an approval that was once made still checks out. That the request it answers was the one the owner believes: that is the code and the fingerprint. It is safe for concurrent use, as every function here is.
 
 ## Splitting
 
@@ -429,7 +473,7 @@ Both are found only by a reader that kept the head, the number and hash of the n
 
 ## Rules for crypto code
 
-- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `CheckSealed` (the outer shape of a sealed message, for places that hold no key), `AgeFile` (for exports), `RandomBytes` (identifiers and nonces, 1 to 1024 bytes; keys are made by their own constructors), `Sign`, `Verify`, `SignItemRecord`, `VerifyItemRecord` (the signed record of a stored item version), `SignAuditEntry`, `VerifyAuditEntry`, `AuditEntryHash` (an entry of the audit log and its link), `SignRequest`, `VerifyRequest`, `RequestHash`, `NewRequestNonce` (one signed request to the vault), `NewSessionToken`, `SessionTokenID` (a login's cookie and the id the vault keeps for it), `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise. The one library that checks signatures for another package is go-webauthn, named by `internal/passkey` only.
+- All cryptographic code lives in `internal/crypto`. Other packages call its small API: `Seal`, `Open`, `CheckSealed` (the outer shape of a sealed message, for places that hold no key), `AgeFile` (for exports), `RandomBytes` (identifiers and nonces, 1 to 1024 bytes; keys are made by their own constructors), `Sign`, `Verify`, `SignItemRecord`, `VerifyItemRecord` (the signed record of a stored item version), `SignAuditEntry`, `VerifyAuditEntry`, `AuditEntryHash` (an entry of the audit log and its link), `SignRequest`, `VerifyRequest`, `RequestHash`, `NewRequestNonce` (one signed request to the vault), `NewSessionToken`, `SessionTokenID` (a login's cookie and the id the vault keeps for it), `SignPairingRequest`, `VerifyPairingRequest`, `PairingCode`, `ValidPairingLabel`, `NewPairingNonce` (an agent's request to be paired), `SignAgentRecord`, `VerifyAgentRecord` (the owner's record of an approved agent), `Split`, `Combine`, `NewIdentity`. `task check-crypto` fails the build otherwise. The one library that checks signatures for another package is go-webauthn, named by `internal/passkey` only.
 - `internal/crypto/passkeytest` is a pretend phone for tests, written from the WebAuthn standard with no code from the library the vault uses to check it. Only tests import it.
 - Banned everywhere: `crypto/md5`, `crypto/sha1` (except inside the TOTP library), `crypto/des`, `crypto/rc4`, `crypto/rsa`, `crypto/dsa`, `crypto/elliptic`, and `math/rand` outside tests.
 - Every function in `internal/crypto` has tests, including tampering tests (a changed byte must fail), wrong-key tests, and fuzz tests for every parser. A test keeps the last one true: every exported function that takes bytes or text must be listed in `parsers_test.go`, either with the fuzz target that feeds it and calls it, or as a function that only writes.

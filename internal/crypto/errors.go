@@ -161,6 +161,26 @@ var (
 	// the clock: it is old (which a replayed request is) or the two clocks differ.
 	ErrRequestStale = errors.New("this request is dated too far from this computer's clock: check the clock on both machines, or the request is an old one that was sent again")
 
+	// ErrBadPairingRequest means an agent's request to be paired is not complete
+	// or not written correctly: it has no time or nonce, no key, or a label that is
+	// not plain text of 1 to 64 bytes; or it was to be signed with a key other than
+	// the one it names.
+	ErrBadPairingRequest = errors.New("this pairing request is not complete or not written correctly: it needs a time, a random nonce, the agent's two public keys and a plain-text label of 1 to 64 bytes, and it must be signed by the key it names")
+
+	// ErrPairingStale means the pairing request is genuine but its time is too far
+	// from the clock.
+	ErrPairingStale = errors.New("this pairing request is dated too far from this computer's clock: check the clock on both machines, or the request is an old one that was sent again")
+
+	// ErrBadCodeLength means a pairing code was asked for with a number of digits
+	// that is not allowed. It is a mistake in the program, or in a setting that
+	// should have been checked.
+	ErrBadCodeLength = errors.New("a pairing code has 6 to 12 digits; this is a mistake in the program that asked, or in the setting pairing.code_digits")
+
+	// ErrBadAgentRecord means the owner's record of an approved agent is not
+	// complete: it names no key entry, has no time, lacks one of the agent's keys
+	// or has no label. If it was read from storage, the stored record is damaged.
+	ErrBadAgentRecord = errors.New("this record of an approved agent is not complete: it needs a key entry, a time, the agent's two public keys and its sealed label; if it was read from storage, the stored record is damaged")
+
 	// ErrSignFailed means signing failed for a reason that should not happen,
 	// and nothing was produced. This includes a signature that did not check out
 	// when it was tried before being handed over.
