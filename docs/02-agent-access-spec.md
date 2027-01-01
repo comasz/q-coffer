@@ -23,6 +23,16 @@ It runs in two ways:
 
 Pairing requests expire after 10 minutes. A pairing code is never reused.
 
+**What is built so far.** The request that the helper signs and the record that the owner signs to approve an agent are defined and tested ([Pairing records](01-crypto-spec.md#pairing-records)); the vault keeps an approved agent only with the owner's signature and reads it back checked ("Stored agents" in [the vault database](04-app-spec.md#the-vault-database)); and the vault holds the requests that are waiting, in memory, in `internal/pairing`:
+
+- it takes a request only if it is whole, signed by the key it names and dated within `requests.max_clock_skew`, which shows that the sender holds the key and nothing else;
+- it keeps at most `pairing.max_pending` requests that wait for an answer or are being answered, each for `pairing.expiry`; a request that is answered takes no place, and stays for the agent to read the answer for a little while, as no more than its id, its code and its answer;
+- it refuses a request whose code is the same as one it still keeps, and a request that it has forgotten cannot be sent again, so a code is never shown twice;
+- it never drops a request that is waiting to make room for another: when it is full it refuses the new one, so somebody who sends requests cannot push out the one the owner is about to approve. They can fill the room, which is why the route that takes requests will have a limit of its own, put in front of the check of the signature, and why the owner denies what they do not know, which frees the place at once;
+- a request is claimed by whoever is answering it, and is then approved or given back, so one request never gets both an approval and a denial; a claim is a lease of a minute, so one that is never finished does not hold a place for ever, it belongs to whoever made it (a caller that is slow cannot give back or approve a request that somebody else has claimed since), and a request given back is kept for at least another minute.
+
+The agent's identity in the keychain, the routes that take a request and the owner's answer, the helper's side of pairing, the `qcoffer` commands for it, the audit entries, and re-encrypting the ticked secrets to the agent are not built yet, so nothing pairs an agent today.
+
 ## Grants
 
 A grant says: *this agent may use this secret, this way, until this time.* It is signed by the owner with ML-DSA-65 and checked by both the server and the helper.
