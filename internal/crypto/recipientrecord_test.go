@@ -234,6 +234,8 @@ func TestEveryKindOfRecordHasItsOwnKindByte(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pairingRequest := must(newPairingFixture(t).request.encode())
+	agent := must(newAgentFixture(t).record.encode())
 	seen := map[byte]string{}
 	for i, rec := range []struct {
 		name  string
@@ -258,6 +260,17 @@ func TestEveryKindOfRecordHasItsOwnKindByte(t *testing.T) {
 	}
 	if other, dup := seen[removal[1]]; dup {
 		t.Errorf("an item removal has the kind of the %s", other)
+	}
+	seen[removal[1]] = "item removal"
+	// The agent's pairing request and the owner's record of an approved agent are
+	// the seventh and the eighth, and share the purpose "pairing" between them.
+	for kind, rec := range map[byte][]byte{7: pairingRequest, 8: agent} {
+		if rec[0] != 1 || rec[1] != kind {
+			t.Errorf("a record of kind %d starts with %d, %d", kind, rec[0], rec[1])
+		}
+		if other, dup := seen[kind]; dup {
+			t.Errorf("the record of kind %d has the kind of the %s", kind, other)
+		}
 	}
 }
 

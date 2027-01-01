@@ -132,10 +132,20 @@ const maxServerNames = 16
 // keeps the memory of a check bounded whatever the file says.
 const maxAuditPage = 100000
 
+// maxPendingLimit is the most pairing requests the vault may be set to wait for
+// at once. The owner reads every one of them, so a long list helps nobody.
+const maxPendingLimit = 64
+
 // Pairing controls agent pairing requests.
 type Pairing struct {
 	Expiry     Duration `toml:"expiry"`
 	CodeDigits int      `toml:"code_digits"`
+	// MaxPending is the most pairing requests the vault keeps at one time, from 1
+	// to 64, counting the ones that wait for an answer and the ones somebody is
+	// answering; an answered request takes no place. When that many are kept it
+	// refuses new ones rather than forget one, so that somebody who sends a request
+	// can never push out the request the owner is about to approve.
+	MaxPending int `toml:"max_pending"`
 }
 
 // Requests controls signed request checks.
@@ -261,7 +271,7 @@ func Default() Settings {
 			CertificateValidFor: Duration(365 * 24 * time.Hour),
 		},
 		Grants:   Grants{DefaultExpiry: Duration(8 * time.Hour), MaxExpiry: Duration(30 * 24 * time.Hour), MaxHosts: 16, MaxCommands: 16},
-		Pairing:  Pairing{Expiry: Duration(10 * time.Minute), CodeDigits: 6},
+		Pairing:  Pairing{Expiry: Duration(10 * time.Minute), CodeDigits: 6, MaxPending: 8},
 		Requests: Requests{MaxClockSkew: Duration(time.Minute), NonceTTL: Duration(5 * time.Minute), MaxNonces: 100_000},
 		Limits: Limits{
 			MaxSecretBytes:   64 * 1024,
@@ -393,6 +403,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Pairing.CodeDigits < 6 || s.Pairing.CodeDigits > 12 {
 		return errors.New("pairing.code_digits must be between 6 and 12")
+	}
+	if s.Pairing.MaxPending < 1 || s.Pairing.MaxPending > maxPendingLimit {
+		return fmt.Errorf("pairing.max_pending must be between 1 and %d", maxPendingLimit)
 	}
 	if s.Requests.MaxClockSkew <= 0 {
 		return errors.New("requests.max_clock_skew must be longer than zero")
