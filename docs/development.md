@@ -52,7 +52,8 @@ These restate [SECURITY_MODEL.md](../SECURITY_MODEL.md) for people writing code.
 | `internal/audit` | The hash-chained, signed audit log |
 | `internal/server` | HTTP API, TLS configuration, request signature checks, the passkey and session addresses |
 | `internal/passkey` | The owner's passkey login: options and checks (go-webauthn, named here only), the steps and sessions kept in memory |
-| `internal/agent` | Pairing, the helper's HTTP and run modes, output scrubbing |
+| `internal/pairing` | The pairing requests that are waiting for the owner, kept in memory: their codes, their time, and the rule that each is answered once |
+| `internal/agent` | The helper's HTTP and run modes, output scrubbing |
 | `internal/mcp` | The MCP server |
 | `internal/breakglass` | Approvals, share release, waiting periods, second approvers, TOTP |
 | `internal/settings` | Settings with documented defaults |

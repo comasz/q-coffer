@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +43,20 @@ func TestParseOverridesAndKeepsDefaults(t *testing.T) {
 	}
 	if s.Grants.DefaultExpiry.D() != time.Hour || s.Pairing.Expiry.D() != 10*time.Minute {
 		t.Fatalf("unexpected: %+v", s)
+	}
+}
+
+func TestTheRoomForPairingRequestsHasItsEdges(t *testing.T) {
+	for _, n := range []int{1, 8, 64} {
+		s, err := Parse([]byte(fmt.Sprintf("[pairing]\nmax_pending = %d\n", n)))
+		if err != nil {
+			t.Errorf("%d was refused: %v", n, err)
+		} else if s.Pairing.MaxPending != n {
+			t.Errorf("asked for %d, got %d", n, s.Pairing.MaxPending)
+		}
+	}
+	if d := Default(); d.Pairing.MaxPending != 8 {
+		t.Errorf("the default is %d, and the spec says 8", d.Pairing.MaxPending)
 	}
 }
 
@@ -92,6 +107,8 @@ func TestParseRefusals(t *testing.T) {
 		"no import count":     "[limits]\nmax_import_secrets = 0\n",
 		"too many to import":  "[limits]\nmax_import_secrets = 4097\n",
 		"short code":          "[pairing]\ncode_digits = 4\n",
+		"no room to pair":     "[pairing]\nmax_pending = 0\n",
+		"too many to pair":    "[pairing]\nmax_pending = 65\n",
 		"hint with url":       "[[format_hints]]\nprefix = \"x-\"\nhost = \"https://example.com\"\n",
 		"syntax":              "[grants\n",
 	}

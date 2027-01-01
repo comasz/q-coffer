@@ -35,6 +35,10 @@ max_commands = 16
 # A pairing code expires after this long and is never reused.
 expiry = '10m0s'
 code_digits = 6
+# The most pairing requests kept at once, 1 to 64, counting those that wait for an
+# answer. Past that, new ones are refused until one is answered or runs out; none
+# already waiting is ever dropped to make room.
+max_pending = 8
 
 [requests]
 # Signed requests older (or newer) than this are refused; used nonces are remembered
