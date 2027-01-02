@@ -83,6 +83,7 @@ func (s *Server) routes() {
 	s.handle("/v1/health", methods{http.MethodGet: s.health})
 	s.handle("/v1/whoami", methods{http.MethodGet: s.signed(anyoneWhoSigns, s.whoami)})
 	s.passkeyRoutes()
+	s.pairingRoutes()
 }
 
 // anyoneWhoSigns are the kinds of key that have a signing key: the owner's, an

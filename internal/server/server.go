@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/comasz/q-coffer/internal/audit"
+	"github.com/comasz/q-coffer/internal/pairing"
 	"github.com/comasz/q-coffer/internal/passkey"
 	"github.com/comasz/q-coffer/internal/settings"
 	"github.com/comasz/q-coffer/internal/store"
@@ -61,7 +62,13 @@ type Server struct {
 	sessions   *passkey.Sessions
 	audit      *audit.Log
 	origins    map[string]bool
-	failures   *failureWindow
+	failures   *rateWindow
+
+	// Agent pairing: the requests that wait for the owner, in memory, and the limits
+	// on how fast the open addresses are used.
+	pairings   *pairing.Book
+	submitRate *rateWindow
+	pollRate   *rateWindow
 }
 
 // New returns a server for the options, or says in plain language why it cannot
@@ -98,12 +105,20 @@ func New(o Options) (*Server, error) {
 	for _, origin := range pks.Origins {
 		origins[origin] = true
 	}
+	ps := o.Settings.Pairing
+	book, err := pairing.New(ps.MaxPending, ps.Expiry.D(), o.Settings.Requests.MaxClockSkew.D(), ps.CodeDigits)
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
 		set: o.Settings, tlsCfg: cfg, hosts: hosts, log: log, mux: http.NewServeMux(), store: o.Store, now: now,
 		pk: pk, audit: o.Log, origins: origins,
 		ceremonies: passkey.NewCeremonies(pks.MaxCeremonies, pks.CeremonyTimeout.D()),
 		sessions:   passkey.NewSessions(pks.MaxSessions, pks.SessionLifetime.D(), pks.SessionIdleTimeout.D()),
-		failures:   &failureWindow{max: pks.MaxFailedLogins, window: pks.FailedLoginWindow.D()},
+		failures:   &rateWindow{max: pks.MaxFailedLogins, window: pks.FailedLoginWindow.D()},
+		pairings:   book,
+		submitRate: &rateWindow{max: ps.MaxNewRequests, window: ps.RateWindow.D()},
+		pollRate:   &rateWindow{max: ps.MaxPolls, window: ps.RateWindow.D()},
 	}
 	s.routes()
 	return s, nil

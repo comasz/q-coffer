@@ -109,6 +109,13 @@ func TestParseRefusals(t *testing.T) {
 		"short code":          "[pairing]\ncode_digits = 4\n",
 		"no room to pair":     "[pairing]\nmax_pending = 0\n",
 		"too many to pair":    "[pairing]\nmax_pending = 65\n",
+		"no rate window":      "[pairing]\nrate_window = \"0s\"\n",
+		"a short rate window": "[pairing]\nrate_window = \"999ms\"\n",
+		"a long rate window":  "[pairing]\nrate_window = \"1h0m1s\"\n",
+		"no new requests":     "[pairing]\nmax_new_requests = 0\n",
+		"too many new":        "[pairing]\nmax_new_requests = 1001\n",
+		"no polls":            "[pairing]\nmax_polls = 0\n",
+		"too many polls":      "[pairing]\nmax_polls = 100001\n",
 		"hint with url":       "[[format_hints]]\nprefix = \"x-\"\nhost = \"https://example.com\"\n",
 		"syntax":              "[grants\n",
 	}
@@ -390,5 +397,20 @@ func TestKeysDefaultsUseTheKeychainWhereThereIsOne(t *testing.T) {
 	k := Default().Keys
 	if k.Storage != "auto" || k.KeychainTimeout.D() != time.Minute {
 		t.Fatalf("the defaults are not the documented ones: %+v", k)
+	}
+}
+
+func TestThePairingRateLimitsHaveTheirEdges(t *testing.T) {
+	for _, in := range []string{
+		"[pairing]\nrate_window = \"1s\"\nmax_new_requests = 1\nmax_polls = 1\n",
+		"[pairing]\nrate_window = \"1h\"\nmax_new_requests = 1000\nmax_polls = 100000\n",
+	} {
+		if _, err := Parse([]byte(in)); err != nil {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+	d := Default().Pairing
+	if d.RateWindow.D() != time.Minute || d.MaxNewRequests != 10 || d.MaxPolls != 240 {
+		t.Errorf("the defaults are %+v, and the example file says 1m, 10 and 240", d)
 	}
 }

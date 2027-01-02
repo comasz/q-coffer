@@ -39,6 +39,15 @@ code_digits = 6
 # answer. Past that, new ones are refused until one is answered or runs out; none
 # already waiting is ever dropped to make room.
 max_pending = 8
+# Agents that ask to be paired have no key the vault knows yet, so the address that
+# takes their requests needs no signature, and checking one costs a signature. It
+# takes at most max_new_requests of them (1 to 1000) in each rate_window (1s to 1h),
+# counted before anything is checked, and answers "try again later" to the rest.
+# Asking how a request stands is counted apart, at most max_polls (1 to 100000) in
+# the same window.
+rate_window = '1m0s'
+max_new_requests = 10
+max_polls = 240
 
 [requests]
 # Signed requests older (or newer) than this are refused; used nonces are remembered
