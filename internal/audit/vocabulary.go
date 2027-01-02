@@ -13,8 +13,8 @@ const (
 	ItemRotated Action = 2 // the owner gave a secret a new value
 	ItemRemoved Action = 3 // the owner removed a secret
 
-	AgentPairingStarted Action = 10 // an agent asked to be paired
-	AgentPaired         Action = 11 // the owner approved the pairing
+	AgentPairingStarted Action = 10 // an agent asked to be paired (the actor is the request's id: the agent has no key entry yet)
+	AgentPaired         Action = 11 // the owner answered a pairing request (the item is the request's id, which is the agent's key entry once it is approved; refused when the owner said no)
 	AgentRevoked        Action = 12 // the owner took an agent's access away
 
 	GrantIssued Action = 20 // the owner gave, changed or ended an agent's access to a secret

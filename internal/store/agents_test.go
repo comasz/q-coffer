@@ -128,6 +128,36 @@ func TestAnApprovedAgentIsKeptAndComesBackChecked(t *testing.T) {
 	if err != nil || len(problems) != 0 || len(agents) != 1 || agents[0].ID != kit.agent.ID {
 		t.Fatalf("the list is %v, %v, %v", agents, problems, err)
 	}
+	// Both reads hand back the owner's signature as it was stored, and it checks
+	// again on its own, from what came back and the owner's key: that is what an
+	// agent that is told it was approved does with it.
+	for name, a := range map[string]TrustedAgent{"one": got, "the list": agents[0]} {
+		if !bytes.Equal(a.Signature, kit.agent.Signature) {
+			t.Errorf("%s: the signature that came back is not the one that went in", name)
+		}
+		rec := crypto.AgentRecord{KeyID: a.ID, ApprovedAt: a.ApprovedAt.Unix(), Signing: a.Signing, Recipient: a.Recipient, Label: a.Label}
+		if err := crypto.VerifyAgentRecord(g.su.OwnerSigning, rec, a.Signature); err != nil {
+			t.Errorf("%s: the signature that came back does not check: %v", name, err)
+		}
+	}
+}
+
+func TestASignatureThatWasChangedInTheFileIsRefusedNotHandedBack(t *testing.T) {
+	s, g := readyVault(t)
+	kit := g.approve(t, 41, "test-agent-name-one", agentTime)
+	g.mustAddAgent(t, s, kit.agent)
+	bad := append([]byte(nil), kit.agent.Signature...)
+	bad[1000] ^= 0xff
+	if _, err := s.db.Exec(`UPDATE agent_records SET signature = ? WHERE key_id = ?`, bad, kit.agent.ID[:]); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := g.trustedAgent(s, kit.agent.ID); !errors.Is(err, ErrBadSignature) || len(a.Signature) != 0 {
+		t.Fatalf("a damaged signature was returned: %v, %d bytes", err, len(a.Signature))
+	}
+	agents, problems, err := s.TrustedAgents(context.Background(), g.su.OwnerSigning)
+	if err != nil || len(agents) != 0 || len(problems) != 1 || !errors.Is(problems[0].Err, ErrBadSignature) {
+		t.Fatalf("the list is %v, %v, %v", agents, problems, err)
+	}
 }
 
 func TestAnAgentTheOwnerDidNotApproveIsRefusedAndNothingIsKept(t *testing.T) {

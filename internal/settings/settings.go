@@ -146,7 +146,29 @@ type Pairing struct {
 	// refuses new ones rather than forget one, so that somebody who sends a request
 	// can never push out the request the owner is about to approve.
 	MaxPending int `toml:"max_pending"`
+	// RateWindow is the length of the window in which the two limits below are
+	// counted, from 1 second to 1 hour.
+	RateWindow Duration `toml:"rate_window"`
+	// MaxNewRequests is the most pairing requests the vault takes in one RateWindow,
+	// from 1 to 1000, counted before anything in them is checked. The address that
+	// takes them needs no signature (the agent has no key the vault knows yet), and
+	// checking a request costs a signature, so the limit is what stops one caller
+	// from making the vault do that without end. Past it the vault answers "try
+	// again later" and checks nothing.
+	MaxNewRequests int `toml:"max_new_requests"`
+	// MaxPolls is the most times in one RateWindow that agents may ask how their
+	// request stands, from 1 to 100000, counted the same way and apart from
+	// MaxNewRequests, so that asking cannot keep a new request out.
+	MaxPolls int `toml:"max_polls"`
 }
+
+// The bounds of the pairing rate limits.
+const (
+	minPairingRateWindow = time.Second
+	maxPairingRateWindow = time.Hour
+	maxNewRequestsLimit  = 1000
+	maxPollsLimit        = 100_000
+)
 
 // Requests controls signed request checks.
 type Requests struct {
@@ -270,8 +292,11 @@ func Default() Settings {
 			ShutdownTimeout:     Duration(10 * time.Second),
 			CertificateValidFor: Duration(365 * 24 * time.Hour),
 		},
-		Grants:   Grants{DefaultExpiry: Duration(8 * time.Hour), MaxExpiry: Duration(30 * 24 * time.Hour), MaxHosts: 16, MaxCommands: 16},
-		Pairing:  Pairing{Expiry: Duration(10 * time.Minute), CodeDigits: 6, MaxPending: 8},
+		Grants: Grants{DefaultExpiry: Duration(8 * time.Hour), MaxExpiry: Duration(30 * 24 * time.Hour), MaxHosts: 16, MaxCommands: 16},
+		Pairing: Pairing{
+			Expiry: Duration(10 * time.Minute), CodeDigits: 6, MaxPending: 8,
+			RateWindow: Duration(time.Minute), MaxNewRequests: 10, MaxPolls: 240,
+		},
 		Requests: Requests{MaxClockSkew: Duration(time.Minute), NonceTTL: Duration(5 * time.Minute), MaxNonces: 100_000},
 		Limits: Limits{
 			MaxSecretBytes:   64 * 1024,
@@ -406,6 +431,15 @@ func (s Settings) Validate() error {
 	}
 	if s.Pairing.MaxPending < 1 || s.Pairing.MaxPending > maxPendingLimit {
 		return fmt.Errorf("pairing.max_pending must be between 1 and %d", maxPendingLimit)
+	}
+	if s.Pairing.RateWindow.D() < minPairingRateWindow || s.Pairing.RateWindow.D() > maxPairingRateWindow {
+		return errors.New("pairing.rate_window must be between 1s and 1h")
+	}
+	if s.Pairing.MaxNewRequests < 1 || s.Pairing.MaxNewRequests > maxNewRequestsLimit {
+		return fmt.Errorf("pairing.max_new_requests must be between 1 and %d", maxNewRequestsLimit)
+	}
+	if s.Pairing.MaxPolls < 1 || s.Pairing.MaxPolls > maxPollsLimit {
+		return fmt.Errorf("pairing.max_polls must be between 1 and %d", maxPollsLimit)
 	}
 	if s.Requests.MaxClockSkew <= 0 {
 		return errors.New("requests.max_clock_skew must be longer than zero")

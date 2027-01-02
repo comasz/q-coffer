@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/comasz/q-coffer/internal/audit"
@@ -35,33 +34,6 @@ const (
 	msgNoAuditLog        = "the audit log cannot be written, so nothing was done"
 	msgPasskeysOff       = "passkey login is not set up on this vault" //nolint:gosec // an answer in plain words, not a credential
 )
-
-// failureWindow limits how many failed logins are written to the audit log in a
-// window of time. A login that fails costs a signature and a write to the log,
-// and anybody who can reach the vault can make one fail, so past the limit the
-// failures go unrecorded in the log (and are still refused). It is the log that
-// is protected, not the login: nothing here locks the owner out.
-type failureWindow struct {
-	mu     sync.Mutex
-	max    int
-	window time.Duration
-	start  time.Time
-	n      int
-}
-
-// allow reports whether one more failure may be written at now, and counts it.
-func (f *failureWindow) allow(now time.Time) bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.n == 0 || !now.Before(f.start.Add(f.window)) || now.Before(f.start) {
-		f.start, f.n = now, 0
-	}
-	if f.n >= f.max {
-		return false
-	}
-	f.n++
-	return true
-}
 
 func (s *Server) passkeyRoutes() {
 	owner := []store.KeyKind{store.KeyOwner}
@@ -501,7 +473,7 @@ func (s *Server) grantLogin(ctx context.Context, w http.ResponseWriter, login pa
 // log, unless that has been done as often as the settings allow in this window.
 func (s *Server) refuseLogin(ctx context.Context, w http.ResponseWriter, pk *store.Passkey, now time.Time) {
 	if pk != nil {
-		if s.failures.allow(now) {
+		if ok, _ := s.failures.take(now); ok {
 			if err := s.record(ctx, s.ownerEvent(pk.Owner, audit.OwnerLoggedIn, audit.Denied, pk.ID)); err != nil {
 				s.log.Error("a failed login could not be written to the audit log", "error", err)
 			}

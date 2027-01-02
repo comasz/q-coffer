@@ -1129,3 +1129,167 @@ func TestManyAtOnceNeverKeepMoreThanTheRoomAndNeverTwoAnswers(t *testing.T) {
 		}
 	}
 }
+
+func TestTheCallerWritesDownAnewRequestBeforeItIsKept(t *testing.T) {
+	b := newBook(t, 8)
+	a := newAgent(t)
+	r := a.request(t, t0, nil)
+	sig := a.sign(t, r)
+	now := t0.Add(2 * time.Second)
+
+	var seen []Entry
+	e, created, err := b.SubmitWith(r, sig, now, func(e Entry) error {
+		seen = append(seen, e)
+		return nil
+	})
+	if err != nil || !created {
+		t.Fatalf("a new request: created %v, %v", created, err)
+	}
+	wantID, _ := r.ID()
+	if len(seen) != 1 || seen[0].ID != ID(wantID) || seen[0].Status != Waiting || seen[0].Request != r || !bytes.Equal(seen[0].Signature, sig) {
+		t.Fatalf("the caller was shown %+v", seen)
+	}
+	// What the caller was shown is what was kept, the code and the times included.
+	if seen[0].Code != e.Code || !seen[0].Received.Equal(e.Received) || !seen[0].Expires.Equal(e.Expires) || e.ID != seen[0].ID {
+		t.Fatalf("shown %+v, kept %+v", seen[0], e)
+	}
+	if b.Len(now) != 1 || len(b.Pending(now)) != 1 {
+		t.Fatal("the request was not kept")
+	}
+
+	// The same request again is the request that is kept: the caller is not asked,
+	// so that a request that is sent twice is written down once.
+	again, created, err := b.SubmitWith(r, sig, now.Add(time.Second), func(Entry) error {
+		t.Error("the caller was asked about a request that was kept already")
+		return nil
+	})
+	if err != nil || created || again.ID != e.ID || b.Len(now) != 1 {
+		t.Fatalf("a repeated request: created %v, %v, %d kept", created, err, b.Len(now))
+	}
+}
+
+func TestARequestThatCannotBeWrittenDownIsNotKeptAndCanBeSentAgain(t *testing.T) {
+	boom := errors.New("test: the log is full")
+	b := newBook(t, 1)
+	a := newAgent(t)
+	r := a.request(t, t0, nil)
+	sig := a.sign(t, r)
+	now := t0.Add(time.Second)
+
+	e, created, err := b.SubmitWith(r, sig, now, func(Entry) error { return boom })
+	if !errors.Is(err, boom) || created || e.ID != (ID{}) || e.Code != "" || len(e.Signature) != 0 {
+		t.Fatalf("got %+v, created %v, %v", e, created, err)
+	}
+	id, _ := r.ID()
+	if b.Len(now) != 0 || len(b.Pending(now)) != 0 {
+		t.Fatal("a request that was not written down is kept")
+	}
+	if _, err := b.Get(ID(id), now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("it can be read: %v", err)
+	}
+	// It took no place (the book holds one), and it was never shown, so it is not
+	// one that was forgotten: the same bytes are kept at the next try.
+	if _, created, err := b.SubmitWith(r, sig, now.Add(time.Second), func(Entry) error { return nil }); err != nil || !created {
+		t.Fatalf("the same request, sent again: created %v, %v", created, err)
+	}
+	if b.Len(now) != 1 {
+		t.Fatalf("%d are kept", b.Len(now))
+	}
+}
+
+func TestTheCallerIsNotAskedAboutARequestThatIsRefused(t *testing.T) {
+	a := newAgent(t)
+	ask := func(t *testing.T) func(Entry) error {
+		return func(Entry) error {
+			t.Error("the caller was asked about a request that the book refuses")
+			return nil
+		}
+	}
+	t.Run("a signature that is not the request's", func(t *testing.T) {
+		b := newBook(t, 8)
+		r := a.request(t, t0, nil)
+		sig := a.sign(t, r)
+		other := a.request(t, t0, nil)
+		if _, _, err := b.SubmitWith(other, sig, t0, ask(t)); !errors.Is(err, crypto.ErrBadSignature) {
+			t.Fatal(err)
+		}
+	})
+	t.Run("a time off the clock", func(t *testing.T) {
+		b := newBook(t, 8)
+		r := a.request(t, t0, nil)
+		if _, _, err := b.SubmitWith(r, a.sign(t, r), t0.Add(time.Hour), ask(t)); !errors.Is(err, crypto.ErrPairingStale) {
+			t.Fatal(err)
+		}
+	})
+	t.Run("a request that is too old to be kept", func(t *testing.T) {
+		b, err := New(8, time.Minute, 10*time.Minute, 12) // the skew allows what the lifetime does not
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := a.request(t, t0, nil)
+		if _, _, err := b.SubmitWith(r, a.sign(t, r), t0.Add(2*time.Minute), ask(t)); !errors.Is(err, ErrExpired) {
+			t.Fatal(err)
+		}
+	})
+	t.Run("a code that another request has", func(t *testing.T) {
+		b := newBookDigits(t, 8, 6)
+		r1, r2 := findSameCode(t, a, t0, 6)
+		if _, err := b.Submit(r1, a.sign(t, r1), t0); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := b.SubmitWith(r2, a.sign(t, r2), t0, ask(t)); !errors.Is(err, ErrCodeTaken) {
+			t.Fatal(err)
+		}
+	})
+	t.Run("a book with no room", func(t *testing.T) {
+		b := newBook(t, 1)
+		a.submit(t, b, t0)
+		r := a.request(t, t0, nil)
+		if _, _, err := b.SubmitWith(r, a.sign(t, r), t0, ask(t)); !errors.Is(err, ErrFull) {
+			t.Fatal(err)
+		}
+		if b.Len(t0) != 1 {
+			t.Fatal("the request that was kept was pushed out")
+		}
+	})
+}
+
+// Nothing is answered for a request, and nothing is learned of it, while the
+// caller is writing it down: the book is locked, and the request is in no list.
+func TestARequestIsInNoListWhileItIsBeingWrittenDown(t *testing.T) {
+	b := newBook(t, 8)
+	a := newAgent(t)
+	r := a.request(t, t0, nil)
+	sig := a.sign(t, r)
+	id, _ := r.ID()
+
+	inside, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := b.SubmitWith(r, sig, t0, func(Entry) error {
+			close(inside)
+			<-release
+			return nil
+		})
+		done <- err
+	}()
+	<-inside
+	read := make(chan string, 1)
+	go func() {
+		// This waits for the lock, so it sees the book after the request is kept.
+		_, err := b.Get(ID(id), t0)
+		read <- fmt.Sprint(err)
+	}()
+	select {
+	case got := <-read:
+		t.Fatalf("the book answered while the request was being written down: %s", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := <-read; got != "<nil>" {
+		t.Fatalf("after the request was kept: %s", got)
+	}
+}

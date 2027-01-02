@@ -24,8 +24,9 @@ const AgentKeyIDSize = 16
 // recovery key like the name of a secret, and signed through its SHA-512 hash, so
 // that whoever stores the record cannot give an agent another agent's name.
 type AgentRecord struct {
-	// KeyID is the vault's id for the agent's key entry, made at random by the
-	// owner's device. It must not be all zeros.
+	// KeyID is the vault's id for the agent's key entry, which the owner's device
+	// chooses (the vault's pairing addresses use the id of the pairing request that
+	// the owner approved). It must not be all zeros.
 	KeyID [AgentKeyIDSize]byte
 	// ApprovedAt is when the owner approved the agent, in seconds since 1970. It
 	// must be positive. It is signed, so it cannot be changed, and informational:
