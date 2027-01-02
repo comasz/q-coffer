@@ -29,7 +29,7 @@ An identity is a key pair. Private keys never leave the device they were made on
 | --- | --- | --- | --- |
 | **Owner** | First owner device, during setup | age hybrid identity (decrypt) and ML-DSA-65 (sign grants and secret versions) | Wrapped by a device key: one file sealed to a key that only the OS keychain holds (see [Wrapped owner keys](#wrapped-owner-keys)). In the browser, a key derived from a passkey (WebAuthn PRF), which is not built yet. On a computer with no keychain, two files with mode 0600 in a folder with mode 0700, protected by their mode alone. |
 | **Recovery** | During setup | age hybrid identity | Only on the printed recovery kit (text and QR code, see [the app spec](04-app-spec.md#the-recovery-kit)). The vault keeps only the public recipient. |
-| **Agent** | The agent's machine, at pairing | age hybrid identity and ML-DSA-65 | The OS keychain, or a file readable only by the user (mode 0600) where no keychain exists |
+| **Agent** | The agent's machine, at pairing | age hybrid identity and ML-DSA-65 | Kept as the owner's are (see [Wrapped owner keys](#wrapped-owner-keys)), in a folder of their own with other file names: one file, `agent-keys.wrapped`, wrapped with a key in the OS keychain (an account that starts with `agent-keys-`), or, where no keychain exists, two files with mode 0600, `agent-identity.key` and `agent-signing.key`. The code that reads one role's folder refuses the other's. They are never moved under the keychain later: `keys protect` is the owner's. |
 | **Break glass** | During setup | age hybrid identity, split into shares | Never whole. See below. |
 | **Server** | First start | ML-DSA-65 (signs audit entries) and the TLS key | The server's data directory |
 

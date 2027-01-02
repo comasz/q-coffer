@@ -47,6 +47,7 @@ qcoffer                      # start the vault and open the app
 qcoffer init                 # set a vault up: owner keys, recovery kit (see below)
 qcoffer keys check           # open the owner keys and say how they are kept (see below)
 qcoffer keys protect         # move owner keys from plain files under the keychain
+qcoffer agent pair ...       # ask the owner of a vault to approve this agent (see below)
 qcoffer add NAME             # add a secret (value read from stdin, never from an argument)
 qcoffer ls                   # list names
 qcoffer rm NAME              # remove a secret from the list (its older versions stay in the vault)
@@ -253,6 +254,45 @@ qcoffer seen forget (--keys-dir DIR | --vault FILE)
 ```
 
 It removes the files this program wrote in the folder, readable or not (it is the way out of a damaged memory), and the folder if nothing else is in it. It leaves what it did not write and says so (exit 1; a name with a dot in front, which the memory itself ignores, is left without a word), never follows a link, never touches the vault or the keys, and needs no key and no keychain. The next `ls` or `add` takes what the vault shows as its starting point, and says so. It exits 0 when it did what it was asked, 1 when it could not, and 2 for a mistake in the command line. If the vault shows less than it did and the owner did not restore it, forgetting is the wrong thing to do: nothing should be added to that vault, and no secret in it should be used.
+
+### `qcoffer agent pair`
+
+```
+qcoffer agent pair --server URL --server-cert FILE --owner-fingerprint TEXT --label TEXT
+                   [--agent-dir DIR] [--config qcoffer.toml]
+```
+
+The agent's side of [pairing](02-agent-access-spec.md#pairing-a-new-agent): it asks the owner of a vault to approve this agent, waits, checks the answer and keeps what it was paired with.
+
+| Flag | Meaning |
+| --- | --- |
+| `--server URL` | The vault's address: `https`, a host and maybe a port, no user name, path or query. It is written in one lower-case form. |
+| `--server-cert FILE` | The vault's certificate (its `tls.crt`). It is the one certificate the agent trusts this vault by, and is kept with what the agent was paired with. The file is read, never changed. |
+| `--owner-fingerprint TEXT` | The fingerprint of the owner's key as the recovery kit prints it (16 hex digits, in groups of four or not, in capitals or not), or all 128. The owner gives it to the person who sets the agent up, by some way that is not this vault. |
+| `--label TEXT` | What the agent calls itself, 1 to 64 characters with none that is blank or a control. The owner sees it, and it proves nothing. |
+| `--agent-dir DIR` | The folder of this agent's keys and pairing. Without it, the environment variable `QCOFFER_AGENT_DIR`, and without that a folder called `agent` in a folder called `qcoffer` in the user's configuration folder. |
+| `--config FILE` | A settings file. The section `[agent]` says how often to ask and how long to wait (below); `keys.storage` and `keys.keychain_timeout` say how the agent's keys are kept. |
+
+**What happens.** Everything typed is checked first, with nothing made and no keychain asked (exit 2 for a mistake in the form, 1 for a certificate or settings file that cannot be used). Then the folder is opened, and an agent that is paired already is told so and nothing else happens. The agent's keys are loaded from the folder, or made there: wrapped with a key in the keychain when there is one, in private files when there is none (it says so, and `keys.storage = "keychain"` makes that an error), as for the owner's keys. The request is signed with the agent's key, written down in the folder, and sent. The agent then shows
+
+```
+  Code:         042917
+  Fingerprint:  9c0e 41ab 77d2 3f58  (this agent's key)
+
+  Label:        Claude Code on a test laptop
+```
+
+and waits. The owner compares the code and the fingerprint with the ones their device shows for the request, and approves only if both are the same; the label is on a line of its own because it is the one of the three that the agent chose freely. When the answer comes the agent does what [Pairing a new agent](02-agent-access-spec.md#pairing-a-new-agent) says: it compares the owner's key in it with `--owner-fingerprint`, checks the owner's signature, and only then writes what it was paired with. It prints the vault, the owner's fingerprint, the id of its key entry, the time and the folder, never a key, and exits 0.
+
+**Files.** In the agent's folder, besides the keys: `pairing-request` (the request that waits for an answer: time, nonce, label) and `paired` (the owner's key, the vault's address and certificate, the id of the agent's key entry, the time of approval). Neither holds a secret. Both are written whole or not at all, with mode 0600, read in one strict form, and never replaced by another pairing: an agent is paired with one vault, and another vault is another folder. A damaged or newer file is named in the error and left alone.
+
+**Stopping and going on.** Ctrl-C, or `agent.max_wait` running out, ends the command with 1 and keeps the request and the keys. Run it again and it goes on with the same request (it says so, and the code and fingerprint are the same). If the owner answered meanwhile, the answer is taken at once. A request that the vault no longer knows is forgotten and a new one is made. A denied request is forgotten, and the keys are kept.
+
+**When it is not paired** (exit 1, the agent's keys unchanged, and the messages are the agent's own words, never the vault's): the owner denied it; it ran out before anybody answered; nobody answered in `agent.max_wait`; the key in the approval is not the one the fingerprint names (the message says not to go on with this vault until it is explained, and the request is kept so that the command can be run again with the right fingerprint); the owner's signature does not check for this agent; the vault did not take the request (its clock differs by more than a minute, it is full, it is asked too often); the vault could not be reached, or does not have the certificate that was given; or what the vault answered is not in the form it documents.
+
+**The settings** (`[agent]`, in the example file): `poll_interval` (2s, 100ms to 1m), `poll_max_interval` (15s, from `poll_interval` to 10m), `max_wait` (15m, 1s to 24h), `http_timeout` (15s, 1s to 5m: one call, the answer included) and `max_response_bytes` (64 KiB, 4096 to 16 MiB). The agent asks first after `poll_interval`, then every one and a half times as long as the last, up to `poll_max_interval`; it waits as long as the vault's `Retry-After` says, up to a minute; and it ends after three failed calls in a row.
+
+**What it does not do.** It does not pair the agent for the owner: the owner answers with their device (the owner's commands are not built yet; the tests answer with a device made by hand). It does not use the pairing yet: asking for secrets, and the grants that let the agent open any, come later. The code and the fingerprint reach the owner by the person who set the agent up, or by eye: the agent has no other way to the owner.
 
 ## Passkeys and sessions
 
