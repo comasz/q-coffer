@@ -283,7 +283,7 @@ An agent is paired in two signed steps: the agent asks, and the owner approves. 
 | --- | --- | --- |
 | 0 | 1 | The record format, 1 |
 | 1 | 1 | The kind of record, 8: an approved agent |
-| 2 | 16 | The vault's id for the agent's key entry, made at random by the owner's device, never zeros |
+| 2 | 16 | The vault's id for the agent's key entry, never zeros. An agent approved through the pairing addresses has the id of its request (`PairingRequest.ID`), so it knows its own key id before the owner answers; the vault takes the id from the request it holds, never from the approval |
 | 18 | 8 | The time of approval, big endian, 1 or more |
 | 26 | 64 | SHA-512 of the binary form of the agent's verifying key |
 | 90 | 64 | SHA-512 of the text of the agent's recipient |
