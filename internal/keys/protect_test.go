@@ -209,7 +209,7 @@ func TestAMoveWhoseWrappedKeysOpenAsOtherKeysIsRefused(t *testing.T) {
 					b := readFile(t, path)
 					var id keyID
 					copy(id[:], b[2:18])
-					device, err := crypto.ParseIdentity([]byte(kc.Entries()[id.account()]))
+					device, err := crypto.ParseIdentity([]byte(kc.Entries()[id.account(ownerRole)]))
 					if err != nil {
 						t.Error(err)
 						return nil
