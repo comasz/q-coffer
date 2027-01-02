@@ -41,6 +41,9 @@ type Caller struct {
 	// key is: the owner's, an agent's or a device's.
 	Key  store.ID
 	Kind store.KeyKind
+	// Signing is the verifying key the request was checked with: the key of the
+	// entry Key, as the vault holds it.
+	Signing crypto.VerifyingKey
 	// Request is the hash that names the signed request ([crypto.RequestHash]):
 	// what goes into the audit log beside the action it caused.
 	Request [crypto.AuditHashSize]byte
@@ -228,7 +231,7 @@ func (s *Server) signed(kinds []store.KeyKind, h SignedHandler) http.HandlerFunc
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		h(w, r, Caller{Key: f.key, Kind: key.Kind, Request: hash})
+		h(w, r, Caller{Key: f.key, Kind: key.Kind, Signing: key.Signing, Request: hash})
 	}
 }
 

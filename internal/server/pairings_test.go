@@ -550,9 +550,11 @@ func TestPairingAddressesTakeOnlyTheirOwnMethods(t *testing.T) {
 		method, path, allow string
 	}{
 		{"GET", pairingsPath + "x", ""},
-		{"PUT", pairingsPath, "POST"},
-		{"DELETE", pairingsPath, "POST"},
-		{"PATCH", pairingsPath, "POST"},
+		{"PUT", pairingsPath, "GET, HEAD, POST"},
+		{"DELETE", pairingsPath, "GET, HEAD, POST"},
+		{"PATCH", pairingsPath, "GET, HEAD, POST"},
+		{"GET", pairingsPath + "/" + id + "/approve", "POST"},
+		{"PUT", pairingsPath + "/" + id + "/deny", "POST"},
 		{"POST", pairingsPath + "/" + id, "GET, HEAD"},
 		{"DELETE", pairingsPath + "/" + id, "GET, HEAD"},
 	} {

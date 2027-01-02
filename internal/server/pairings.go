@@ -74,10 +74,15 @@ func marshalBody(v any) ([]byte, error) {
 // encodePairingRequest writes a request and its signature as the body of a
 // request to the vault.
 func encodePairingRequest(r crypto.PairingRequest, signature []byte) ([]byte, error) {
-	return marshalBody(pairingRequestBody{
+	return marshalBody(bodyOf(r, signature))
+}
+
+// bodyOf is the fields of a request in the form they are written in.
+func bodyOf(r crypto.PairingRequest, signature []byte) pairingRequestBody {
+	return pairingRequestBody{
 		Time: r.Time, Nonce: b64.EncodeToString(r.Nonce[:]), Signing: r.Signing.String(),
 		Recipient: r.Recipient.String(), Label: r.Label, Signature: b64.EncodeToString(signature),
-	})
+	}
 }
 
 // decodePairingRequest reads a body as [encodePairingRequest] writes it, and only
@@ -158,10 +163,16 @@ type pairingApproval struct {
 // pairingRoutes registers the addresses of agent pairing. A request is taken and
 // asked about by anyone who can reach the vault, because the agent has no key the
 // vault knows yet: the request is signed by its own key, which proves only that
-// the sender holds it, and the owner decides.
+// the sender holds it, and the owner decides. The owner reads the requests and
+// answers them with requests signed with the owner's key, and a login does not open
+// those: an approval adds an agent, which is access, and only the owner's signature
+// gives it.
 func (s *Server) pairingRoutes() {
-	s.handle("/v1/pairings", methods{http.MethodPost: s.submitPairing})
+	owner := []store.KeyKind{store.KeyOwner}
+	s.handle("/v1/pairings", methods{http.MethodPost: s.submitPairing, http.MethodGet: s.signed(owner, s.listPairings)})
 	s.handle("/v1/pairings/{id}", methods{http.MethodGet: s.pollPairing})
+	s.handle("/v1/pairings/{id}/approve", methods{http.MethodPost: s.signed(owner, s.approvePairing)})
+	s.handle("/v1/pairings/{id}/deny", methods{http.MethodPost: s.signed(owner, s.denyPairing)})
 }
 
 // pairingReady answers 503 itself when the pairing addresses cannot work: there is
