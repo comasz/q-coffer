@@ -21,6 +21,9 @@
 //     takes them, and must apply it before [Book.Submit], whose signature check
 //     costs the most; the owner clears what they do not know by denying it, and a
 //     request that has been answered no longer takes a place.
+//   - It lets the caller write a request down before the request is kept
+//     ([Book.SubmitWith]): a request that cannot be written down is not kept, and
+//     nobody can see or answer a request in the moment between the two.
 //   - It never lets two requests share a code, and it never gives a code out
 //     again while the request that had it is still kept, so the digits the owner
 //     reads out identify one request.
@@ -213,16 +216,34 @@ func New(room int, ttl, skew time.Duration, digits int) (*Book, error) {
 // that has been forgotten are never good again, and the code of it never
 // comes back, however the skew is set and whichever way the agent's clock is off.
 func (b *Book) Submit(req crypto.PairingRequest, signature []byte, now time.Time) (Entry, error) {
+	e, _, err := b.SubmitWith(req, signature, now, nil)
+	return e, err
+}
+
+// SubmitWith is [Book.Submit] for a caller that must write down that a request
+// came before the request is kept, as the vault does with its audit log. It makes
+// every check Submit makes, and when the request is new and is going to be kept it
+// calls before with the request as it will be kept. If before returns an error,
+// nothing is kept, no place is taken, the request can be sent again, and the
+// error is returned as before gave it. It returns whether the request was kept by
+// this call: false for one that was kept already, which is returned as it stands
+// and for which before is not called.
+//
+// before runs with the book locked, so the request is in no list, and nothing
+// else can answer for it, until it has returned. It must be short, and must not
+// call the book. The book is no more than one write away from the log, which is
+// what a request that is taken at a limited rate can afford.
+func (b *Book) SubmitWith(req crypto.PairingRequest, signature []byte, now time.Time, before func(Entry) error) (Entry, bool, error) {
 	if err := crypto.VerifyPairingRequest(req, signature, now, b.skew); err != nil {
-		return Entry{}, err
+		return Entry{}, false, err
 	}
 	raw, err := req.ID()
 	if err != nil {
-		return Entry{}, err
+		return Entry{}, false, err
 	}
 	code, err := crypto.PairingCode(req, b.digits)
 	if err != nil {
-		return Entry{}, err
+		return Entry{}, false, err
 	}
 	id := ID(raw)
 
@@ -230,19 +251,19 @@ func (b *Book) Submit(req crypto.PairingRequest, signature []byte, now time.Time
 	defer b.mu.Unlock()
 	b.purge(now)
 	if e, ok := b.entries[id]; ok {
-		return e.view(id), nil
+		return e.view(id), false, nil
 	}
 	dated := time.Unix(req.Time, 0)
 	if !now.Before(dated.Add(b.ttl)) {
-		return Entry{}, ErrExpired
+		return Entry{}, false, ErrExpired
 	}
 	for _, e := range b.entries {
 		if e.code == code {
-			return Entry{}, ErrCodeTaken
+			return Entry{}, false, ErrCodeTaken
 		}
 	}
 	if b.places() >= b.max {
-		return Entry{}, ErrFull
+		return Entry{}, false, ErrFull
 	}
 	from := now
 	if dated.After(from) {
@@ -252,8 +273,13 @@ func (b *Book) Submit(req crypto.PairingRequest, signature []byte, now time.Time
 		req: req, sig: append([]byte(nil), signature...), code: code,
 		received: now, deadline: from.Add(b.ttl), status: Waiting,
 	}
+	if before != nil {
+		if err := before(e.view(id)); err != nil {
+			return Entry{}, false, err
+		}
+	}
 	b.entries[id] = e
-	return e.view(id), nil
+	return e.view(id), true, nil
 }
 
 // Get returns the request with this id as it stands, whatever it has become, or
