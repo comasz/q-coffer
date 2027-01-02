@@ -8,6 +8,8 @@ package servertest
 import (
 	"crypto/tls"
 	"encoding/pem"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -77,6 +79,8 @@ func StartWith(tb testing.TB, cert tls.Certificate, h http.Handler) *Fake {
 	}
 	srv := httptest.NewUnstartedServer(h)
 	srv.TLS = cfg
+	// A client that is refused, as many tests make one, is not news.
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
 	srv.StartTLS()
 	tb.Cleanup(srv.Close)
 	return &Fake{URL: srv.URL, CertPEM: PEM(cert), srv: srv}

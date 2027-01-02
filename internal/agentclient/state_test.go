@@ -17,7 +17,7 @@ import (
 	"github.com/comasz/q-coffer/internal/server/servertest"
 )
 
-func newOwnerKey(t *testing.T) crypto.VerifyingKey {
+func newOwnerKey(t testing.TB) crypto.VerifyingKey {
 	t.Helper()
 	k, err := crypto.NewSigningKey()
 	if err != nil {
