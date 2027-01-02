@@ -142,6 +142,7 @@ func (p Protection) String() string {
 // is unlocked can ask the keychain for the key, as q-coffer does.
 type Dir struct {
 	path     string
+	role     *role
 	storage  Storage
 	keychain keychain.Keychain
 
@@ -187,14 +188,19 @@ func WithKeychain(kc keychain.Keychain, storage Storage) DirOption {
 // Without [WithKeychain] new keys go to plain files and wrapped keys cannot be
 // opened.
 func OpenDir(path string, opts ...DirOption) (*Dir, error) {
-	d := &Dir{path: path}
+	return openDir(path, ownerRole, opts)
+}
+
+// openDir is [OpenDir] and [OpenAgentDir]: the same checks for either role.
+func openDir(path string, r *role, opts []DirOption) (*Dir, error) {
+	d := &Dir{path: path, role: r}
 	for _, o := range opts {
 		o(d)
 	}
 	if d.keychain == nil && d.storage != StorageFile {
-		return nil, errors.New("the owner's keys were to be wrapped with the keychain, and there is no keychain")
+		return nil, fmt.Errorf("%s were to be wrapped with the keychain, and there is no keychain", r.noun)
 	}
-	if err := privatefs.EnsureFolder(path, "the owner's keys"); err != nil {
+	if err := privatefs.EnsureFolder(path, r.noun); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -219,10 +225,10 @@ func (d *Dir) present(name string) (bool, error) {
 // kinds says which kinds of owner keys the folder holds: the wrapped file, and
 // either of the two plain ones.
 func (d *Dir) kinds() (wrapped, plain bool, err error) {
-	if wrapped, err = d.present(OwnerWrappedFile); err != nil {
+	if wrapped, err = d.present(d.role.wrapped); err != nil {
 		return false, false, err
 	}
-	for _, name := range []string{OwnerIdentityFile, OwnerSigningFile} {
+	for _, name := range d.role.plain() {
 		has, err := d.present(name)
 		if err != nil {
 			return false, false, err
@@ -239,6 +245,14 @@ func (d *Dir) HasMemory() (bool, error) { return d.present(seen.FolderName) }
 // HasOwner reports whether any file of an owner's keys is there, whatever it
 // holds.
 func (d *Dir) HasOwner() (bool, error) {
+	if d.role != ownerRole {
+		return false, d.wrongRole("HasOwner", ownerRole)
+	}
+	return d.has()
+}
+
+// has reports whether any file of the keys of this folder's role is there.
+func (d *Dir) has() (bool, error) {
 	wrapped, plain, err := d.kinds()
 	return wrapped || plain, err
 }
@@ -251,7 +265,7 @@ func (d *Dir) Protection() (Protection, error) {
 	case err != nil:
 		return NotKept, err
 	case wrapped && plain:
-		return NotKept, ErrBothKinds
+		return NotKept, d.role.errBothKinds
 	case wrapped:
 		return InKeychain, nil
 	case plain:
@@ -287,7 +301,7 @@ func (d *Dir) Plan(ctx context.Context) (Plan, error) {
 	case d.storage == StorageAuto && errors.Is(err, keychain.ErrUnavailable):
 		return Plan{Protection: InFiles, Fallback: err}, nil
 	}
-	return Plan{}, fmt.Errorf("the owner's keys cannot be wrapped with the keychain: %w", err)
+	return Plan{}, fmt.Errorf("%s cannot be wrapped with the keychain: %w", d.role.noun, err)
 }
 
 // probe keeps a harmless value in the keychain, reads it back and removes it.
@@ -324,13 +338,21 @@ func (d *Dir) probe(ctx context.Context) error {
 // or in the keychain. It returns [ErrKeysExist] if any key file exists. created
 // is written into a plain identity file as a comment, as age-keygen does.
 func (d *Dir) SaveOwner(ctx context.Context, o *Owner, created time.Time) (Protection, error) {
-	if o == nil || o.Identity == nil || o.Signing == nil {
-		return NotKept, errors.New("there are no owner keys to save")
+	if d.role != ownerRole {
+		return NotKept, d.wrongRole("SaveOwner", ownerRole)
 	}
-	if has, err := d.HasOwner(); err != nil {
+	return d.save(ctx, o, created)
+}
+
+// save is SaveOwner and SaveAgent: the same two keys, kept the same way.
+func (d *Dir) save(ctx context.Context, o *Owner, created time.Time) (Protection, error) {
+	if o == nil || o.Identity == nil || o.Signing == nil {
+		return NotKept, fmt.Errorf("there are no %s keys to save", d.role.kind)
+	}
+	if has, err := d.has(); err != nil {
 		return NotKept, err
 	} else if has {
-		return NotKept, ErrKeysExist
+		return NotKept, d.role.errExists
 	}
 	if d.storage != StorageFile {
 		err := d.saveWrapped(ctx, o)
@@ -363,13 +385,13 @@ func (d *Dir) savePlain(o *Owner, created time.Time) error {
 	}
 	defer clear(seed)
 
-	if err := writeNew(d.file(OwnerIdentityFile), identity); err != nil {
+	if err := writeNew(d.file(d.role.identity), identity, d.role.errExists); err != nil {
 		return err
 	}
-	if err := writeNew(d.file(OwnerSigningFile), seed); err != nil {
+	if err := writeNew(d.file(d.role.signing), seed, d.role.errExists); err != nil {
 		// What this call made is taken back, so that no half is left: the first
 		// file is the one thing here that was written a moment ago, by this call.
-		_ = os.Remove(d.file(OwnerIdentityFile))
+		_ = os.Remove(d.file(d.role.identity))
 		return err
 	}
 	return nil
@@ -397,7 +419,7 @@ func (d *Dir) saveWrapped(ctx context.Context, o *Owner) (err error) {
 		return err
 	}
 	defer clear(text)
-	account := id.account()
+	account := id.account(d.role)
 
 	// The keychain takes a string, and a Go string cannot be erased: the key that
 	// wraps the owner's keys is wiped here wherever it can be, and no further.
@@ -405,7 +427,7 @@ func (d *Dir) saveWrapped(ctx context.Context, o *Owner) (err error) {
 	if setErr != nil && !givenUp(setErr) {
 		// The keychain said no, or that the entry is there (which is not ours to
 		// touch): nothing was made.
-		return fmt.Errorf("the key that wraps the owner's keys could not be kept in the keychain: %w", setErr)
+		return fmt.Errorf("the key that wraps %s could not be kept in the keychain: %w", d.role.noun, setErr)
 	}
 	// From here an entry of ours may be in the keychain: a call that was given up
 	// on may still be taken a moment later. If anything fails, it is removed.
@@ -420,7 +442,7 @@ func (d *Dir) saveWrapped(ctx context.Context, o *Owner) (err error) {
 		}
 	}()
 	if setErr != nil {
-		return fmt.Errorf("the key that wraps the owner's keys could not be kept in the keychain: %w", setErr)
+		return fmt.Errorf("the key that wraps %s could not be kept in the keychain: %w", d.role.noun, setErr)
 	}
 
 	// What the keychain gives back must be what was given to it, before anything
@@ -428,10 +450,10 @@ func (d *Dir) saveWrapped(ctx context.Context, o *Owner) (err error) {
 	// where nothing can open them.
 	back, err := d.keychain.Get(ctx, account)
 	if err != nil {
-		return fmt.Errorf("the key that wraps the owner's keys could not be read back from the keychain: %w", err)
+		return fmt.Errorf("the key that wraps %s could not be read back from the keychain: %w", d.role.noun, err)
 	}
 	if back != string(text) {
-		return errors.New("the keychain did not keep the key that wraps the owner's keys as it was given")
+		return fmt.Errorf("the keychain did not keep the key that wraps %s as it was given", d.role.noun)
 	}
 
 	bundle, err := marshalBundle(o)
@@ -443,7 +465,7 @@ func (d *Dir) saveWrapped(ctx context.Context, o *Owner) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := writeNew(d.file(OwnerWrappedFile), marshalWrapped(id, sealed)); err != nil {
+	if err := writeNew(d.file(d.role.wrapped), marshalWrapped(id, sealed), d.role.errExists); err != nil {
 		return err
 	}
 	d.remember(account)
@@ -461,12 +483,20 @@ func givenUp(err error) bool {
 // not exactly what SaveOwner writes is an error that says which file, and nothing
 // is repaired or replaced. A folder that holds both kinds is [ErrBothKinds].
 func (d *Dir) LoadOwner(ctx context.Context) (*Owner, error) {
+	if d.role != ownerRole {
+		return nil, d.wrongRole("LoadOwner", ownerRole)
+	}
+	return d.load(ctx)
+}
+
+// load is LoadOwner and LoadAgent.
+func (d *Dir) load(ctx context.Context) (*Owner, error) {
 	wrapped, plain, err := d.kinds()
 	switch {
 	case err != nil:
 		return nil, err
 	case wrapped && plain:
-		return nil, ErrBothKinds
+		return nil, d.role.errBothKinds
 	case wrapped:
 		return d.loadWrapped(ctx)
 	}
@@ -475,7 +505,7 @@ func (d *Dir) LoadOwner(ctx context.Context) (*Owner, error) {
 
 // loadWrapped reads the wrapped file and opens it with the key from the keychain.
 func (d *Dir) loadWrapped(ctx context.Context) (*Owner, error) {
-	path := d.file(OwnerWrappedFile)
+	path := d.file(d.role.wrapped)
 	b, err := readPrivate(path, maxWrappedFile(), 0)
 	if err != nil {
 		return nil, err
@@ -486,24 +516,24 @@ func (d *Dir) loadWrapped(ctx context.Context) (*Owner, error) {
 		return nil, fileError(path, err)
 	}
 	if d.keychain == nil {
-		return nil, ErrNoKeychain
+		return nil, d.role.errNoKeychain
 	}
-	text, err := d.keychain.Get(ctx, id.account())
+	text, err := d.keychain.Get(ctx, id.account(d.role))
 	switch {
 	case errors.Is(err, keychain.ErrNotFound):
-		return nil, ErrDeviceKeyMissing
+		return nil, d.role.errDeviceKeyMissing
 	case err != nil:
-		return nil, fmt.Errorf("the owner's keys could not be opened, because the keychain could not be used: %w", err)
+		return nil, fmt.Errorf("%s could not be opened, because the keychain could not be used: %w", d.role.noun, err)
 	}
 	device, err := crypto.ParseIdentity([]byte(text))
 	if err != nil {
-		return nil, errors.New("the keychain holds an entry for the owner's keys that is not a key this version reads: it was changed or damaged")
+		return nil, fmt.Errorf("the keychain holds an entry for %s that is not a key this version reads: it was changed or damaged", d.role.noun)
 	}
 	defer device.Destroy()
 	bundle, err := crypto.Open(sealed, device, wrapLimits)
 	switch {
 	case errors.Is(err, crypto.ErrWrongKey):
-		return nil, errors.New("the key in the keychain is not the one that wrapped the owner's keys: the entry was replaced, so these keys cannot be opened")
+		return nil, fmt.Errorf("the key in the keychain is not the one that wrapped %s: the entry was replaced, so these keys cannot be opened", d.role.noun)
 	case err != nil:
 		return nil, fileError(path, errNotWrapped)
 	}
@@ -517,16 +547,16 @@ func (d *Dir) loadWrapped(ctx context.Context) (*Owner, error) {
 
 // loadPlain reads the two plain files.
 func (d *Dir) loadPlain() (*Owner, error) {
-	idBytes, err := readPrivate(d.file(OwnerIdentityFile), maxIdentityFile, 0)
+	idBytes, err := readPrivate(d.file(d.role.identity), maxIdentityFile, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(idBytes)
 	id, err := crypto.ParseIdentity(idBytes)
 	if err != nil {
-		return nil, fmt.Errorf("%s does not hold an owner identity that this version reads: restore it from a backup (it is never replaced on its own)", d.file(OwnerIdentityFile))
+		return nil, fmt.Errorf("%s does not hold %s identity that this version reads: restore it from a backup (it is never replaced on its own)", d.file(d.role.identity), an(d.role.kind))
 	}
-	seed, err := readPrivate(d.file(OwnerSigningFile), crypto.SigningKeySize, crypto.SigningKeySize)
+	seed, err := readPrivate(d.file(d.role.signing), crypto.SigningKeySize, crypto.SigningKeySize)
 	if err != nil {
 		id.Destroy()
 		return nil, err
@@ -535,7 +565,7 @@ func (d *Dir) loadPlain() (*Owner, error) {
 	sk, err := crypto.ParseSigningKey(seed)
 	if err != nil {
 		id.Destroy()
-		return nil, fmt.Errorf("%s does not hold an owner signing key that this version reads: restore it from a backup (it is never replaced on its own)", d.file(OwnerSigningFile))
+		return nil, fmt.Errorf("%s does not hold %s signing key that this version reads: restore it from a backup (it is never replaced on its own)", d.file(d.role.signing), an(d.role.kind))
 	}
 	return &Owner{Identity: id, Signing: sk}, nil
 }
@@ -544,8 +574,16 @@ func (d *Dir) loadPlain() (*Owner, error) {
 // holds the key that wrapped them. It is for taking back what a setup that did
 // not finish had just made, and for nothing else.
 func (d *Dir) RemoveOwner(ctx context.Context) error {
+	if d.role != ownerRole {
+		return d.wrongRole("RemoveOwner", ownerRole)
+	}
+	return d.remove(ctx)
+}
+
+// remove is RemoveOwner and RemoveAgent.
+func (d *Dir) remove(ctx context.Context) error {
 	first := d.removeWrapped(ctx)
-	for _, name := range []string{OwnerIdentityFile, OwnerSigningFile} {
+	for _, name := range d.role.plain() {
 		if err := os.Remove(d.file(name)); err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
 			first = fmt.Errorf("%s could not be removed: %w", d.file(name), err)
 		}
@@ -567,14 +605,17 @@ var linkNew = os.Link
 
 // writeNew writes data to a new file with mode 0600, whole or not at all, and
 // flushes the folder (see [privatefs.Ops.WriteNew]). A file that is there is
-// [ErrKeysExist].
-func writeNew(path string, data []byte) error {
+// exists, the error of the folder's role for keys that are there already.
+func writeNew(path string, data []byte, exists error) error {
 	err := privatefs.Ops{Link: linkNew, SyncFolder: syncFolder}.WriteNew(path, data, 0o600)
 	if errors.Is(err, fs.ErrExist) {
-		return ErrKeysExist
+		return exists
 	}
 	return err
 }
+
+// an puts the right article in front of a word of a message: "an owner", "an agent".
+func an(word string) string { return "an " + word }
 
 // syncFolder flushes a folder, so that the files linked into it survive a power
 // cut. It is a variable only so that a test can see it is called.

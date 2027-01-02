@@ -51,6 +51,8 @@ func runWith(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return runAudit(ctx, args[1:], stdout, stderr)
 	case "keys":
 		return runKeys(ctx, args[1:], stdout, stderr)
+	case "agent":
+		return runAgent(ctx, args[1:], stdout, stderr)
 	case "add":
 		return runAdd(ctx, args[1:], stdin, stdout, stderr)
 	case "import":
@@ -81,6 +83,7 @@ Usage:
 
 Commands:
   add       Add a secret to the vault (the value comes from the standard input)
+  agent     Look after this computer's side of an agent (agent pair)
   audit     Check the audit log of a vault (audit verify)
   export    Write a copy of your secrets, still encrypted, as age files in a folder
   import    Add every NAME=value of a .env file as a secret, all or none

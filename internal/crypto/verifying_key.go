@@ -23,6 +23,10 @@ const (
 	signingKeyLen = headerLen + mldsa.PrivateKeySize
 )
 
+// VerifyingKeySize is the size of a verifying key in bytes, as [VerifyingKey.Bytes]
+// returns it: the format version, the algorithm and the ML-DSA-65 public key.
+const VerifyingKeySize = verifyingKeyLen
+
 // keyText is how a verifying key is written as text: the URL-safe alphabet of
 // RFC 4648 without padding, so the text can sit in a URL, a file name, JSON or
 // TOML without any escaping.

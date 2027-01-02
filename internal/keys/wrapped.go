@@ -73,8 +73,10 @@ func newKeyID() (keyID, error) {
 	return id, nil
 }
 
-// account is the name of the keychain entry that holds the key with this id.
-func (id keyID) account() string { return "owner-keys-" + hex.EncodeToString(id[:]) }
+// account is the name of the keychain entry that holds the key with this id, for
+// the keys of a role: the role's own start keeps an owner's folder and an agent's
+// from ever finding each other's entries.
+func (id keyID) account(r *role) string { return r.account + hex.EncodeToString(id[:]) }
 
 // marshalWrapped writes the file.
 func marshalWrapped(id keyID, sealed []byte) []byte {

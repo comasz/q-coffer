@@ -1004,8 +1004,8 @@ func TestTheWrappedFormatIsPinned(t *testing.T) {
 	for i := range k {
 		k[i] = byte(i)
 	}
-	if k.account() != "owner-keys-000102030405060708090a0b0c0d0e0f" || !keychain.ValidAccount(k.account()) {
-		t.Fatalf("account %q", k.account())
+	if k.account(ownerRole) != "owner-keys-000102030405060708090a0b0c0d0e0f" || !keychain.ValidAccount(k.account(ownerRole)) {
+		t.Fatalf("account %q", k.account(ownerRole))
 	}
 }
 

@@ -42,7 +42,7 @@ These restate [SECURITY_MODEL.md](../SECURITY_MODEL.md) for people writing code.
 | --- | --- |
 | `cmd/qcoffer` | The single binary: vault, CLI and agent helper |
 | `internal/crypto` | The only package that touches cryptography: seal, open, sign, verify, split, combine, identities |
-| `internal/keys` | Making and storing identities: the owner's keys, wrapped with a key in the OS keychain or in plain files, the recovery kit, the setup of a new vault |
+| `internal/keys` | Making and storing identities: the owner's keys and an agent's (a folder has a role, and the role names its files and its keychain entry), wrapped with a key in the OS keychain or in plain files, the recovery kit, the setup of a new vault |
 | `internal/keychain` | The OS keychain behind a small interface (the library that talks to it is named here only); `keychaintest` has one in memory for tests |
 | `internal/privatefs` | The file operations that private key files need, shared by the owner's keys and the server's keys: a private folder, whole files linked into place, the folder flushed, plain files only |
 | `internal/secrets` | The owner's side of keeping secrets: sealing a new secret to the owner and the recovery key, signing it (one at a time, or a whole file's worth at once, all or none), removing one with the owner's signed removal, listing and opening what the vault holds through the owner's own keys (the vault is never trusted for them), reading every secret as the age files an export holds and writing them to a folder, and checking every version against what this computer has seen of the vault |
@@ -50,9 +50,10 @@ These restate [SECURITY_MODEL.md](../SECURITY_MODEL.md) for people writing code.
 | `internal/store` | SQLite storage of ciphertext, public keys and signed records |
 | `internal/vault` | Items, versions, grants and their rules |
 | `internal/audit` | The hash-chained, signed audit log |
-| `internal/server` | HTTP API, TLS configuration, request signature checks, the passkey and session addresses, the agent pairing addresses |
+| `internal/server` | HTTP API, TLS configuration, request signature checks, the passkey and session addresses, the agent pairing addresses, and what a client needs of them (`ClientTLSConfig`, `SignHTTPRequest`, `EncodePairingRequest`, `ExplainConnectionError`); `servertest` has a certificate, a fake vault that answers as a test says, and the real vault with an owner, for the tests of programs that talk to one |
 | `internal/passkey` | The owner's passkey login: options and checks (go-webauthn, named here only), the steps and sessions kept in memory |
 | `internal/pairing` | The pairing requests that are waiting for the owner, kept in memory: their codes, their time, and the rule that each is answered once |
+| `internal/agentclient` | The agent's side of pairing: the request and what it was paired with (two small files in the agent's folder), the client of the vault that reads its answers strictly, and the pairing itself (`Pair`), which checks the owner's approval against the owner's fingerprint |
 | `internal/agent` | The helper's HTTP and run modes, output scrubbing |
 | `internal/mcp` | The MCP server |
 | `internal/breakglass` | Approvals, share release, waiting periods, second approvers, TOTP |

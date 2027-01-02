@@ -59,6 +59,7 @@ type Settings struct {
 	Server     Server     `toml:"server"`
 	Grants     Grants     `toml:"grants"`
 	Pairing    Pairing    `toml:"pairing"`
+	Agent      Agent      `toml:"agent"`
 	Requests   Requests   `toml:"requests"`
 	Limits     Limits     `toml:"limits"`
 	Store      Store      `toml:"store"`
@@ -297,6 +298,7 @@ func Default() Settings {
 			Expiry: Duration(10 * time.Minute), CodeDigits: 6, MaxPending: 8,
 			RateWindow: Duration(time.Minute), MaxNewRequests: 10, MaxPolls: 240,
 		},
+		Agent:    defaultAgent(),
 		Requests: Requests{MaxClockSkew: Duration(time.Minute), NonceTTL: Duration(5 * time.Minute), MaxNonces: 100_000},
 		Limits: Limits{
 			MaxSecretBytes:   64 * 1024,
@@ -463,6 +465,9 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := s.Keys.validate(); err != nil {
+		return err
+	}
+	if err := s.Agent.validate(); err != nil {
 		return err
 	}
 	for name, v := range map[string]int{

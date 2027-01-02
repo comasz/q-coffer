@@ -116,6 +116,16 @@ func TestParseRefusals(t *testing.T) {
 		"too many new":        "[pairing]\nmax_new_requests = 1001\n",
 		"no polls":            "[pairing]\nmax_polls = 0\n",
 		"too many polls":      "[pairing]\nmax_polls = 100001\n",
+		"no poll interval":    "[agent]\npoll_interval = \"99ms\"\n",
+		"a long poll":         "[agent]\npoll_interval = \"1m1s\"\n",
+		"max under interval":  "[agent]\npoll_interval = \"10s\"\npoll_max_interval = \"9s\"\n",
+		"max too long":        "[agent]\npoll_max_interval = \"10m1s\"\n",
+		"no wait":             "[agent]\nmax_wait = \"999ms\"\n",
+		"a day and a second":  "[agent]\nmax_wait = \"24h0m1s\"\n",
+		"no http timeout":     "[agent]\nhttp_timeout = \"999ms\"\n",
+		"a long http timeout": "[agent]\nhttp_timeout = \"5m1s\"\n",
+		"a tiny answer":       "[agent]\nmax_response_bytes = 4095\n",
+		"a huge answer":       "[agent]\nmax_response_bytes = 16777217\n",
 		"hint with url":       "[[format_hints]]\nprefix = \"x-\"\nhost = \"https://example.com\"\n",
 		"syntax":              "[grants\n",
 	}
@@ -412,5 +422,43 @@ func TestThePairingRateLimitsHaveTheirEdges(t *testing.T) {
 	d := Default().Pairing
 	if d.RateWindow.D() != time.Minute || d.MaxNewRequests != 10 || d.MaxPolls != 240 {
 		t.Errorf("the defaults are %+v, and the example file says 1m, 10 and 240", d)
+	}
+}
+
+func TestTheAgentsSettingsHaveTheirEdgesAndDefaults(t *testing.T) {
+	d := Default().Agent
+	if d.PollInterval.D() != 2*time.Second || d.PollMaxInterval.D() != 15*time.Second || d.MaxWait.D() != 15*time.Minute ||
+		d.HTTPTimeout.D() != 15*time.Second || d.MaxResponseBytes != 64<<10 {
+		t.Fatalf("the defaults are not the documented ones: %+v", d)
+	}
+	for name, in := range map[string]string{
+		"the shortest poll":     "[agent]\npoll_interval = \"100ms\"\n",
+		"the longest poll":      "[agent]\npoll_interval = \"1m\"\npoll_max_interval = \"1m\"\n",
+		"max equal to interval": "[agent]\npoll_interval = \"5s\"\npoll_max_interval = \"5s\"\n",
+		"the longest max":       "[agent]\npoll_max_interval = \"10m\"\n",
+		"the shortest wait":     "[agent]\nmax_wait = \"1s\"\n",
+		"the longest wait":      "[agent]\nmax_wait = \"24h\"\n",
+		"the shortest timeout":  "[agent]\nhttp_timeout = \"1s\"\n",
+		"the longest timeout":   "[agent]\nhttp_timeout = \"5m\"\n",
+		"the smallest answer":   "[agent]\nmax_response_bytes = 4096\n",
+		"the largest answer":    "[agent]\nmax_response_bytes = 16777216\n",
+	} {
+		if _, err := Parse([]byte(in)); err != nil {
+			t.Errorf("%s was refused: %v", name, err)
+		}
+	}
+	// Each refusal names the setting, so that the owner knows which to change.
+	for in, want := range map[string]string{
+		"[agent]\npoll_interval = \"1ms\"\n":         "agent.poll_interval",
+		"[agent]\npoll_max_interval = \"1ms\"\n":     "agent.poll_max_interval",
+		"[agent]\nmax_wait = \"0s\"\n":               "agent.max_wait",
+		"[agent]\nhttp_timeout = \"0s\"\n":           "agent.http_timeout",
+		"[agent]\nmax_response_bytes = 1\n":          "agent.max_response_bytes",
+		"[agent]\nno_such_setting = 1\n":             "no_such_setting",
+		"[agent]\npoll_interval = \"two seconds\"\n": "duration",
+	} {
+		if _, err := Parse([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want a message that names %q", in, err, want)
+		}
 	}
 }

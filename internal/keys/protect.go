@@ -48,6 +48,11 @@ var removeKeyFile = os.Remove
 // backup made before still has the plain keys. The files are overwritten first,
 // which is all that can be done from here, and the owner is told the rest.
 func (d *Dir) Protect(ctx context.Context) (moved bool, err error) {
+	if d.role != ownerRole {
+		// An agent's keys are put under the keychain when they are made, and moving
+		// plain ones later is not built.
+		return false, d.wrongRole("Protect", ownerRole)
+	}
 	wrapped, plain, err := d.kinds()
 	switch {
 	case err != nil:
@@ -202,27 +207,27 @@ func wipe(path string) {
 func (d *Dir) removeWrapped(ctx context.Context) error {
 	var first error
 	accounts := d.forget()
-	if b, err := readPrivate(d.file(OwnerWrappedFile), maxWrappedFile(), 0); err == nil {
-		if id, _, err := parseWrapped(b); err == nil && !slices.Contains(accounts, id.account()) {
-			accounts = append(accounts, id.account())
+	if b, err := readPrivate(d.file(d.role.wrapped), maxWrappedFile(), 0); err == nil {
+		if id, _, err := parseWrapped(b); err == nil && !slices.Contains(accounts, id.account(d.role)) {
+			accounts = append(accounts, id.account(d.role))
 		}
 		clear(b)
 	}
-	if err := os.Remove(d.file(OwnerWrappedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		first = fmt.Errorf("%s could not be removed: %w", d.file(OwnerWrappedFile), err)
+	if err := os.Remove(d.file(d.role.wrapped)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		first = fmt.Errorf("%s could not be removed: %w", d.file(d.role.wrapped), err)
 	}
 	if d.keychain == nil {
 		// Nothing here can ask the keychain, and the owner is told what is left.
 		for _, account := range accounts {
 			if first == nil {
-				first = fmt.Errorf("the entry %q in the keychain, which held the key that wrapped the owner's keys, could not be removed, because no keychain was given (it wraps nothing now, so remove it by hand)", account)
+				first = fmt.Errorf("the entry %q in the keychain, which held the key that wrapped %s, could not be removed, because no keychain was given (it wraps nothing now, so remove it by hand)", account, d.role.noun)
 			}
 		}
 		return first
 	}
 	for _, account := range accounts {
 		if err := d.keychain.Delete(ctx, account); err != nil && !errors.Is(err, keychain.ErrNotFound) && first == nil {
-			first = fmt.Errorf("the entry %q in the keychain, which held the key that wrapped the owner's keys, could not be removed (it wraps nothing now, so remove it by hand): %w", account, err)
+			first = fmt.Errorf("the entry %q in the keychain, which held the key that wrapped %s, could not be removed (it wraps nothing now, so remove it by hand): %w", account, d.role.noun, err)
 		}
 	}
 	return first

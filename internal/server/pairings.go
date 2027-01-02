@@ -77,6 +77,13 @@ func encodePairingRequest(r crypto.PairingRequest, signature []byte) ([]byte, er
 	return marshalBody(bodyOf(r, signature))
 }
 
+// EncodePairingRequest writes a signed pairing request as the body of a request to
+// POST /v1/pairings, in the one form the vault takes. It is what an agent's helper
+// sends, so that what it writes and what the vault reads are defined in one place.
+func EncodePairingRequest(r crypto.PairingRequest, signature []byte) ([]byte, error) {
+	return encodePairingRequest(r, signature)
+}
+
 // bodyOf is the fields of a request in the form they are written in.
 func bodyOf(r crypto.PairingRequest, signature []byte) pairingRequestBody {
 	return pairingRequestBody{
@@ -89,8 +96,9 @@ func bodyOf(r crypto.PairingRequest, signature []byte) pairingRequestBody {
 // as that: a field that is missing or repeated or that the vault does not know,
 // another order, a space, a line break, an escape that is not needed, a number that
 // is not written as a plain integer, base64 that is not in its one spelling, data
-// after the object, and a key or a label that is not valid all make it false. The
-// signature is not checked here.
+// after the object, and a key that is not valid all make it false. The signature is
+// not checked here, and neither is the label: the book does both when it takes the
+// request, with everything else a request must be.
 func decodePairingRequest(body []byte) (crypto.PairingRequest, []byte, bool) {
 	var in pairingRequestBody
 	if len(body) > maxPairingBody {

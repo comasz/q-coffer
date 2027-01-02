@@ -901,6 +901,7 @@ func TestFormatSizes(t *testing.T) {
 	for name, c := range map[string]struct{ got, want int }{
 		"a signature":             {signatureLen, 3311},
 		"a verifying key":         {verifyingKeyLen, 1954},
+		"its exported size":       {VerifyingKeySize, 1954},
 		"a signing key":           {signingKeyLen, 34},
 		"a verifying key's text":  {verifyingKeyTextLen, 2606},
 		"the ML-DSA-65 signature": {mldsa.MLDSA65().SignatureSize(), 3309},

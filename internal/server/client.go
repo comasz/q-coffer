@@ -2,13 +2,16 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/comasz/q-coffer/internal/crypto"
@@ -45,6 +48,48 @@ func ClientTLSConfig(certPEM []byte) (*tls.Config, error) {
 		CurvePreferences: []tls.CurveID{tls.X25519MLKEM768},
 		NextProtos:       []string{"http/1.1"},
 	}, nil
+}
+
+// ExplainConnectionError says in fixed words why a call to a vault did not get an
+// answer, for a client that shows it to a person (or to a program that reads what
+// the person would read). It never repeats the text of err. Most of what a failed
+// handshake says is taken from what the other side sent: the names in the
+// certificate it showed, for one, and a server that means harm can put any words
+// there. Only what this computer itself knows, such as that a connection was
+// refused, is said, and only in the operating system's own words.
+func ExplainConnectionError(err error) string {
+	var verify *tls.CertificateVerificationError
+	var alert tls.AlertError
+	var header tls.RecordHeaderError
+	var unknown x509.UnknownAuthorityError
+	var host x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var op *net.OpError
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &verify), errors.As(err, &unknown), errors.As(err, &host), errors.As(err, &invalid):
+		return "the certificate the vault showed is not the one this agent was given to trust, so nothing was sent to it"
+	case errors.As(err, &header):
+		return "whatever answered does not speak TLS, so nothing was sent to it"
+	case errors.As(err, &alert), strings.Contains(err.Error(), "tls:"):
+		return "the vault did not complete a TLS 1.3 connection with the X25519MLKEM768 key exchange, which is the only one this agent uses"
+	case errors.Is(err, context.DeadlineExceeded), isTimeout(err):
+		return "the vault did not answer in time"
+	case errors.As(err, &op) && op.Op == "dial" && op.Err != nil:
+		var errno syscall.Errno
+		if errors.As(op.Err, &errno) {
+			return "the vault could not be reached: " + errno.Error()
+		}
+		return "the vault could not be reached"
+	}
+	return "the connection to the vault failed"
+}
+
+// isTimeout reports whether err is a network timeout.
+func isTimeout(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
 }
 
 // SignHTTPRequest signs req with key, the signing key of the entry keyID in the

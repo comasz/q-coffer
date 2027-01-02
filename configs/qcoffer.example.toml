@@ -49,6 +49,22 @@ rate_window = '1m0s'
 max_new_requests = 10
 max_polls = 240
 
+[agent]
+# The helper that runs next to an agent, and what it asks of the vault.
+# While the helper waits for the owner to answer a pairing request it asks the vault
+# how it stands, first after this long (100ms to 1m), then less often, up to the
+# second value (from the first to 10m). A vault that says "slow down" is obeyed.
+poll_interval = '2s'
+poll_max_interval = '15s'
+# The longest "qcoffer agent pair" waits in one run (1s to 24h). A request that is still
+# waiting is kept, and the next run goes on waiting for it.
+max_wait = '15m0s'
+# How long one call to the vault may take (1s to 5m), the answer included.
+http_timeout = '15s'
+# The most the helper reads of one answer of the vault (4096 to 16777216). Longer
+# answers are refused.
+max_response_bytes = 65536
+
 [requests]
 # Signed requests older (or newer) than this are refused; used nonces are remembered
 # for nonce_ttl, which must be at least twice max_clock_skew. They are kept in the
